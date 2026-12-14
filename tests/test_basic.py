@@ -102,7 +102,7 @@ def test_site_urls(sitecopy_env):
     res = run_sitecopy(sitecopy_env, ["--view", "example.com"])
     assert res.returncode == 0
     assert "Protocol: sftp" in res.stdout
-    assert "Remote directory: foo/bar\n" in res.stdout
+    assert "Remote directory: ~/foo/bar\n" in res.stdout
     assert "Port: (default)" in res.stdout
     assert "Server: example.com" in res.stdout
 
@@ -110,7 +110,7 @@ def test_site_urls(sitecopy_env):
     res = run_sitecopy(sitecopy_env, ["--view", "example.com"])
     assert res.returncode == 0
     assert "Protocol: FTP" in res.stdout
-    assert "Remote directory: foobar" in res.stdout
+    assert "Remote directory: ~/foobar\n" in res.stdout
     assert "Port: 21" in res.stdout
     assert "Server: example.com" in res.stdout
 

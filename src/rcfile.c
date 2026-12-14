@@ -125,7 +125,7 @@ static int parse_site_name(struct site *site, const char *name)
 
     if ((site->protocol == siteproto_sftp || site->protocol == siteproto_ftp)
         && strncmp(uri.path, "/~/", 3) == 0) {
-        site->remote_root_user = ne_strdup(uri.path + 3);
+        site->remote_root_user = ne_strdup(uri.path + 1);
         site->remote_isrel = true;
     }
     else {
