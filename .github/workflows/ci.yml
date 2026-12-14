@@ -24,6 +24,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Every run of sitecopy by the tests is logged, with the FTP commands
+# and replies, to a file which is kept as an artifact if a job's
+# tests fail (see tests/README.md).
+env:
+  SITECOPY_DEBUG: ftp,socket
+  SITECOPY_TEST_LOG: /tmp/sitecopy-tests.log
+
 jobs:
   build:
     name: >-
@@ -57,6 +64,12 @@ jobs:
     - run: make ${{ !matrix.bundled && '-j`nproc`' || '' }}
                 ${{ matrix.warnings && 'EXTRA_CFLAGS=-Werror' || '' }}
     - run: make ${{ env.CHECK }}
+    - if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: test-log-${{ github.job }}-${{ strategy.job-index }}
+        path: /tmp/sitecopy-tests.log
+        if-no-files-found: ignore
     - run: make install
 
   # A 32-bit build, to check that large file support is enabled: with
@@ -148,6 +161,12 @@ jobs:
                        LDFLAGS="-fsanitize=${{ matrix.sanitizer }}"
     - run: make
     - run: make check
+    - if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: test-log-${{ github.job }}-${{ strategy.job-index }}
+        path: /tmp/sitecopy-tests.log
+        if-no-files-found: ignore
 
   # A build against the current master branch of neon, rather than the
   # commit the neon submodule refers to, to find incompatibilities
@@ -170,3 +189,9 @@ jobs:
     - run: ./configure --with-included-neon --with-ssl=openssl --enable-warnings
     - run: make
     - run: make check
+    - if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: test-log-${{ github.job }}-${{ strategy.job-index }}
+        path: /tmp/sitecopy-tests.log
+        if-no-files-found: ignore
