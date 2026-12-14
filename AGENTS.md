@@ -227,6 +227,16 @@ The change log is kept in the git commit messages, which follow the
 GNU ChangeLog style.  User-visible changes should additionally be
 summarized in `NEWS`.
 
+`NEWS` entries go under the section for the next, unreleased version,
+at the top of the file, headed `Changes in release X.Y:`.  Before
+adding one, check whether the top section's version has already been
+released: each release is tagged with its bare version number (e.g.
+`0.17`), so if `git tag -l X.Y` lists the top section's version, it
+is released, and its section must not be changed.  In that case,
+start a new section above it for the next version (e.g.
+`Changes in release 0.18:` after 0.17), and add the entry there.
+Never add entries to the section of a released version.
+
 Format:
 
     Short summary sentence:
