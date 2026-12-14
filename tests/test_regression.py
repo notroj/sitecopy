@@ -7,12 +7,16 @@ Tests for bugs which are not fixed yet are strict xfails: fixing the
 bug turns the test into a pass, which then must be recorded by
 removing the xfail marker."""
 
+import fcntl
 import os
+import pty
 import re
 import resource
 import select
 import signal
+import struct
 import subprocess
+import termios
 import time
 
 import pytest
@@ -374,3 +378,97 @@ def test_update_progress_never_exceeds_100(site):
     assert [int(p) for p in PERCENT.findall(res.stdout)] == [100], res.stdout
 
     assert_no_update(site)
+
+def run_on_terminal(site, args, env, columns=100):
+    """Run sitecopy with its standard output on a terminal of the
+    given width, returning the exit status and the output."""
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ,
+                struct.pack("HHHH", 24, columns, 0, 0))
+    proc = subprocess.Popen(["./sitecopy", "--rcfile", str(site["rcfile"]),
+                             "--storepath", str(site["store"])] + args,
+                            stdin=subprocess.DEVNULL, stdout=slave,
+                            stderr=slave, env=dict(os.environ, **env))
+    os.close(slave)
+    output = b""
+    while True:
+        try:
+            data = os.read(master, 4096)
+        except OSError:
+            # EIO: the terminal has been closed.
+            break
+        if not data:
+            break
+        output += data
+    os.close(master)
+    return proc.wait(), output.decode("utf-8")
+
+@pytest.mark.parametrize("lang, columns, bar", [
+    ("C.UTF-8", 100, "\u25b1"),
+    ("C", 100, "[\x1b[32m"),
+    ("C.UTF-8", 40, None),
+], ids=["utf8", "ascii", "narrow"])
+def test_update_progress_bar(site, lang, columns, bar):
+    # On a terminal, the progress of an upload is shown by a bar
+    # redrawn in place, which is erased once the upload is complete;
+    # the bar is left out if the terminal is too narrow for it.
+    res = run_sitecopy(site, ["--initialize", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+
+    (site["local"] / "big.bin").write_bytes(b"x" * 300000)
+    status, output = run_on_terminal(
+        site, ["--update", "testsite"],
+        {"TERM": "xterm", "LC_ALL": lang, "NO_COLOR": ""}, columns)
+    assert status == 0, output
+    if bar:
+        assert bar in output, repr(output)
+        assert re.search(r" +\d+%\x1b\[K", output), repr(output)
+    else:
+        assert "\u25b1" not in output, repr(output)
+        assert "%\x1b[K" in output, repr(output)
+    assert "\r\x1b[KUploading big.bin: done.\r\n" in output, repr(output)
+    assert "[." not in output, repr(output)
+    # A line which is redrawn never reaches the last column of the
+    # terminal.
+    for line in output.split("\r"):
+        if line.endswith("\x1b[K"):
+            plain = re.sub(r"\x1b\[[0-9;]*[mK]", "", line)
+            assert len(plain) < columns, repr(line)
+
+    assert_no_update(site)
+
+def test_update_progress_bar_long_name(site):
+    # A name too long for the line is cut short at its start while
+    # the bar is drawn, and shown in full once the upload is complete,
+    # however long it is.
+    res = run_sitecopy(site, ["--initialize", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+
+    name = "/".join("dir%d-" % n + "x" * 200 for n in range(6)) \
+        + "/the-end.bin"
+    (site["local"] / name).parent.mkdir(parents=True)
+    (site["local"] / name).write_bytes(b"x" * 300000)
+    status, output = run_on_terminal(
+        site, ["--update", "testsite"],
+        {"TERM": "xterm", "LC_ALL": "C.UTF-8", "NO_COLOR": "1"}, 60)
+    assert status == 0, output
+    lines = [line for line in output.split("\r") if "\u25b1" in line]
+    assert lines, repr(output)
+    for line in lines:
+        assert re.match(r"\.\.\.x+/the-end\.bin: \u25b1", line), repr(line)
+        assert len(line.replace("\x1b[K", "")) < 60, repr(line)
+    assert "\r\x1b[KUploading %s: done.\r\n" % name in output, repr(output)
+
+def test_update_progress_dots_when_not_terminal(site):
+    # When the output is not a terminal, progress is shown by a row
+    # of dots, and no escape sequences are used.
+    res = run_sitecopy(site, ["--initialize", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+
+    (site["local"] / "big.bin").write_bytes(b"x" * 300000)
+    res = run_sitecopy(site, ["--update", "testsite"],
+                       env=dict(os.environ, TERM="xterm"))
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert re.search(r"^Uploading big\.bin: \[\.+\] done\.$", res.stdout,
+                     re.M), res.stdout
+    assert "\x1b" not in res.stdout and "\r" not in res.stdout, res.stdout

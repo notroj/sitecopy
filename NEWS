@@ -57,6 +57,9 @@ Changes in release 0.17:
  - Fix error handling (Haolin Xue, Debian #515217, #564462, #742661)
  - Document in the man page (Kartik Mistry, Christian Kujau,
     Debian #320586, #405483, #439594)
+* On a terminal, the progress of each upload and download is shown
+  by a bar redrawn in place, with the percentage complete, rather
+  than by a row of dots.
 
 Changes in release 0.16.6:
 * DAV: Fix crash with progress bar enabled with neon 0.27/0.28.
