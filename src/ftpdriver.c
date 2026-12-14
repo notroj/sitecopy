@@ -61,6 +61,7 @@ static int init(void **session, struct site *site)
             ftp_set_passive(sess, 1);
         if (site->ftp_use_cwd)
             ftp_set_usecwd(sess, 1);
+        ftp_set_timeouts(sess, site->read_timeout, site->connect_timeout);
 #ifdef SC_FTP_SSL
         if (site->ftp_secure) {
             if (site_load_certificate(site)) {

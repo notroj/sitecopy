@@ -65,6 +65,7 @@ struct ftp_session_s {
     /* User options */
     unsigned int use_passive;
     unsigned int use_cwd; /* CWD before STOR */
+    int rdtimeout, cotimeout; /* socket timeouts, or zero for defaults */
 
     int connected; /* true when open */
 
@@ -701,6 +702,18 @@ static int dtp_handshake(ftp_session *sess)
 }
 #endif /* SC_FTP_SSL */
 
+/* Returns a new socket with the session's timeouts applied. */
+static ne_socket *create_socket(ftp_session *sess)
+{
+    ne_socket *sock = ne_sock_create();
+
+    if (sess->rdtimeout)
+        ne_sock_read_timeout(sock, sess->rdtimeout);
+    if (sess->cotimeout)
+        ne_sock_connect_timeout(sock, sess->cotimeout);
+    return sock;
+}
+
 /* Passively (client-connects) open the DTP socket ; return non-zero
  * on success. */
 static int dtp_open_passive(ftp_session *sess)
@@ -712,7 +725,7 @@ static int dtp_open_passive(ftp_session *sess)
     NE_DEBUG(DEBUG_FTP, "ftp: Connecting data socket to %s port %d\n",
              addr, sess->dtp_port);
 
-    sess->dtpsock = ne_sock_create();
+    sess->dtpsock = create_socket(sess);
     ret = ne_sock_connect(sess->dtpsock, sess->dtp_addr, sess->dtp_port);
     if (ret) {
         set_sockerr(sess, sess->dtpsock,
@@ -745,6 +758,13 @@ void ftp_set_passive(ftp_session *sess, int use_passive)
 void ftp_set_usecwd(ftp_session *sess, int use_cwd) 
 {
     sess->use_cwd = use_cwd;
+}
+
+void ftp_set_timeouts(ftp_session *sess, int read_timeout,
+                      int connect_timeout)
+{
+    sess->rdtimeout = read_timeout;
+    sess->cotimeout = connect_timeout;
 }
 
 int ftp_set_server(ftp_session *sess, struct site_host *server)
@@ -916,7 +936,7 @@ static int dtp_open_active(ftp_session *sess, const char *verb,
     }
     else {
         /* Now wait for a connection from the remote end. */
-        sess->dtpsock = ne_sock_create();
+        sess->dtpsock = create_socket(sess);
         if (ne_sock_accept(sess->dtpsock, listener)) {
             int errnum = errno;
             set_syserr(sess,
@@ -1344,7 +1364,7 @@ int ftp_open(ftp_session *sess)
 
     /* Open TCP connection */
     fe_connection(fe_connecting, NULL);
-    sess->pisock = ne_sock_create();
+    sess->pisock = create_socket(sess);
     for (ia = ne_addr_first(sess->pi_addr), success = 0;
          !success && ia != NULL;
          ia = ne_addr_next(sess->pi_addr)) {

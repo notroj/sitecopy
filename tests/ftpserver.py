@@ -55,13 +55,21 @@ class ScriptedFTPServer:
     its value as their reply.  The first command starting with each
     prefix in the dropping list gets no reply: the control connection
     is closed instead, and the prefix removed from the list.  Files
-    uploaded are recorded in the uploads dict, by absolute name."""
+    uploaded are recorded in the uploads dict, by absolute name.
+
+    To test timeouts: if greeting is false, the server sends no
+    greeting; if stall_data is true, a transfer command gets its
+    preliminary reply but no data is sent.  Either way the
+    server then says nothing more until the client closes the control
+    connection."""
 
     def __init__(self):
         self.commands = []
         self.failing = {}
         self.dropping = []
         self.uploads = {}
+        self.greeting = True
+        self.stall_data = False
         self._data_listener = None
         self._data_address = None
         self.listener, self.port = _bind_port()
@@ -85,6 +93,9 @@ class ScriptedFTPServer:
         # is of no use to this one.
         self._close_data_listener()
         self._data_address = None
+        if not self.greeting:
+            self._stall(f)
+            return
         self._reply(f, "220 scripted FTP server ready")
         while True:
             line = f.readline()
@@ -115,6 +126,10 @@ class ScriptedFTPServer:
                 self._epsv(f)
             elif upper.startswith("PORT"):
                 self._port(f, cmd)
+            elif self.stall_data and upper.startswith(("LIST", "STOR")):
+                self._reply(f, "150 Opening data connection")
+                self._stall(f)
+                break
             elif upper.startswith("LIST"):
                 self._list(f)
             elif upper.startswith("CWD"):
@@ -134,6 +149,12 @@ class ScriptedFTPServer:
     @staticmethod
     def _reply(f, text):
         f.write((text + "\r\n").encode("ascii"))
+
+    @staticmethod
+    def _stall(f):
+        """Ignore the client until it closes the control connection."""
+        while f.readline():
+            pass
 
     def _close_data_listener(self):
         if self._data_listener is not None:

@@ -392,6 +392,8 @@ struct site {
     unsigned int http_tolerant;
     char *rsh_cmd;
     char *rcp_cmd;
+    int read_timeout; /* socket read timeout in seconds, or zero */
+    int connect_timeout; /* connect timeout in seconds, or zero */
 
     unsigned int nodelete; /* whether to delete any files remotely */
     unsigned int checkmoved; /* whether to check for moved files */
