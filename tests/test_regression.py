@@ -374,3 +374,50 @@ def test_update_progress_never_exceeds_100(site):
     assert [int(p) for p in PERCENT.findall(res.stdout)] == [100], res.stdout
 
     assert_no_update(site)
+
+# -- FTP control connection broken during a transfer command --------------
+
+def data_commands(commands):
+    """Return the commands which set up or use a data connection."""
+    return [cmd.split()[0] for cmd in commands
+            if cmd.split()[0] in ("PASV", "EPSV", "PORT", "STOR", "LIST")]
+
+@pytest.mark.parametrize("lines, setup", [
+    ((), "PASV"),
+    (("ftp nopasv",), "PORT"),
+    (("ftp usecwd",), "PASV"),
+], ids=["passive", "active", "usecwd"])
+def test_ftp_upload_retry_reopens_data_connection(ftp_site, lines, setup):
+    # The control connection is lost (here closed by the server; a
+    # timeout is handled the same way) before the reply to STOR.
+    # sitecopy reconnected, logged in and sent STOR again, without
+    # first sending a passive or PORT command and opening a new data
+    # connection, so the server refused it: "425 No data connection".
+    # With "ftp usecwd" the working directory was not restored either,
+    # so the file name in the repeated STOR named the wrong file.
+    with open(ftp_site["rcfile"], "a") as fp:
+        fp.write("".join("  %s\n" % line for line in lines))
+    res = run_sitecopy(ftp_site, ["--init", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    (ftp_site["local"] / "sub").mkdir()
+    (ftp_site["local"] / "sub" / "a.txt").write_text("Some content\n")
+
+    server = ftp_site["server"]
+    server.dropping.append("STOR")
+    res = run_sitecopy(ftp_site, ["--update", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert server.uploads == {"/sub/a.txt": b"Some content\n"}
+    assert server.commands.count("USER test") == 2, server.commands
+    assert data_commands(server.commands) == [setup, "STOR"] * 2, \
+        server.commands
+
+def test_ftp_fetch_retry_reopens_data_connection(ftp_site):
+    # As above, for the LIST of a fetch.
+    server = ftp_site["server"]
+    server.dropping.append("LIST")
+    res = run_sitecopy(ftp_site, ["--fetch", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "File: index.html - size 15360" in res.stdout, res.stdout
+    assert server.commands.count("USER test") == 2, server.commands
+    assert data_commands(server.commands) == ["PASV", "LIST"] * 2, \
+        server.commands

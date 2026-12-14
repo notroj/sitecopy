@@ -4,6 +4,7 @@ import socket
 import subprocess
 import time
 
+import ftpserver
 import siteconfig
 
 def make_sitecopy_env(tmp_path, site_config):
@@ -37,6 +38,41 @@ def sitecopy_env(tmp_path):
   remote /dav/
   protocol dav
 """)
+
+@pytest.fixture
+def ftp_site(tmp_path):
+    """A site named 'testsite' using a scripted FTP server run in the
+    test process (ftpserver.py); no container is needed."""
+    local_dir = tmp_path / "local"
+    store_dir = tmp_path / "storage"
+    local_dir.mkdir()
+    store_dir.mkdir()
+
+    server = ftpserver.ScriptedFTPServer()
+
+    config_file = tmp_path / ".sitecopyrc"
+    config_file.write_text(f"""
+site testsite
+  server {ftpserver.HOST}
+    port {server.port}
+  remote /
+  local {local_dir}
+  protocol ftp
+  username test
+  password test
+""")
+    os.chmod(config_file, 0o600)
+    os.chmod(store_dir, 0o700)
+
+    yield {
+        "rcfile": config_file,
+        "local": local_dir,
+        "store": store_dir,
+        "port": server.port,
+        "server": server,
+    }
+
+    server.stop()
 
 class Server:
     """A server run in a container for the tests of one protocol."""

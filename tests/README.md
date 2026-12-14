@@ -92,7 +92,7 @@ output of passing tests too.
 | `test_ftp.py` | scripted FTP server in the test process | a free port in 22070-22079 |
 | `test_dav.py` | `sitecopy-test-httpd` (Apache mod_dav) | 8080 |
 | `test_vsftpd.py` | `sitecopy-test-vsftpd` | 2121, passive 21100-21109 |
-| `test_regression.py` | `sitecopy-test-vsftpd` | 2121, passive 21100-21109 |
+| `test_regression.py` | `sitecopy-test-vsftpd`; the scripted FTP server for tests using the `ftp_site` fixture | 2121, passive 21100-21109; a free port in 22070-22079 |
 | `test_vsftpd_ssl.py` | `sitecopy-test-vsftpd` with TLS required (and also the plain FTP server) | 2122, passive 21110-21119 |
 | `test_pureftpd.py` | `sitecopy-test-pure-ftpd` | 2123, passive 21200-21209 |
 | `test_pureftpd_ssl.py` | `sitecopy-test-pure-ftpd` with TLS required (and also the plain pure-ftpd server) | 2124, passive 21210-21219 |
