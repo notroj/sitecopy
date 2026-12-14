@@ -605,10 +605,13 @@ int site_verify_certificate(void *userdata, int failures,
  * certificate could not be read. */
 int site_load_certificate(struct site *site);
 
-/* Returns a pseudo-URL for the given site, in a statically allocated
- * memory location which will be overwritten by subsequent calls to
- * the function. (-> NOT thread-safe) */
-const char *site_pseudourl(struct site *the_site);
+/* Returns the URL used to access the site, which must have been
+ * verified, as a malloc-allocated string.  The URL takes the form
+ * used for a site name in the rcfile, with the path escaped; e.g.
+ * "ftp://example.com/~/site/" for a remote root relative to the login
+ * directory.  Returns NULL if the site cannot be identified by a URL,
+ * e.g. for the rsh protocol. */
+char *site_url(const struct site *site);
 
 char *file_full_remote(struct file_state *state, struct site *site);
 char *file_full_local(struct file_state *state, struct site *site);
