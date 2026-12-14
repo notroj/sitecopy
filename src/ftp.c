@@ -435,6 +435,30 @@ static int execute(ftp_session *sess, const char *verb, const char *arg)
     return ret;
 }
 
+/* Runs FTP command VERB, followed by argument ARG if non-NULL, once
+ * only.  Unlike execute(), returns FTP_BROKEN if the PI connection
+ * broke, rather than opening it again and repeating the command; for
+ * a command which depends on an earlier command sent on the same PI
+ * connection, which must then be repeated too. */
+static int execute_once(ftp_session *sess, const char *verb, const char *arg)
+{
+    char *cmd;
+    int ret;
+
+    if (!sess->connected)
+        return FTP_BROKEN;
+
+    if (arg)
+        cmd = ne_concat(verb, " ", arg, NULL);
+    else
+        cmd = ne_strdup(verb);
+
+    ret = run_command(sess, cmd);
+    ne_free(cmd);
+
+    return ret;
+}
+
 /* Dump the given filename down the DTP socket, performing ASCII line
  * ending translation. Returns zero on success or non-zero on error
  * (in which case, session error string is set). */
@@ -790,7 +814,8 @@ int ftp_rmdir(ftp_session *sess, const char *filename)
 /* Actively open the data connection, running command VERB with
  * argument ARG; the client then listens for and accepts the
  * connection from the server.  On successful return, the DTP
- * connection is open. */
+ * connection is open.  Returns FTP_BROKEN if the PI connection broke
+ * after the PORT command, which the server then no longer knows of. */
 static int dtp_open_active(ftp_session *sess, const char *verb,
                            const char *arg)
 {
@@ -878,7 +903,7 @@ static int dtp_open_active(ftp_session *sess, const char *verb,
     /* Send the command.  This will make the remote end
      * initiate the connection.
      */
-    ret = execute(sess, verb, arg);
+    ret = execute_once(sess, verb, arg);
 
     /* Do they want it? */
     if (ret != FTP_READY) {
@@ -912,35 +937,51 @@ int ftp_chmod(ftp_session *sess, const char *filename, const mode_t mode)
 }
 
 /* Open the DATA connection using whichever means appropriate, running
- * FTP command VERB with argument ARG. */
+ * FTP command VERB with argument ARG.  If the PI connection breaks
+ * before the reply to that command is read, the server no longer
+ * knows of the data connection, so it is set up again from the start
+ * on a new PI connection, rather than only repeating the command. */
 static int ftp_data_open(ftp_session *sess, const char *verb,
                          const char *arg)
 {
-    int ret;
+    int tries = 0, ret;
 
-    if (!sess->use_passive) {
-        ret = dtp_open_active(sess, verb, arg);
-    }
-    else {
+    do {
+        if (!sess->use_passive) {
+            ret = dtp_open_active(sess, verb, arg);
+        }
+        else {
+            ret = FTP_ERROR;
+
+            if (sess->rfc2428 != rfc2428_bad
+                && ne_iaddr_typeof(sess->pi_curaddr) == ne_iaddr_ipv6) {
+                ret = execute(sess, "EPSV", NULL);
+                if (ret == FTP_PASSIVE)
+                    sess->rfc2428 = rfc2428_ok;
+            }
+            if ((sess->rfc2428 == rfc2428_unknown && ret != FTP_PASSIVE)
+                || sess->rfc2428 == rfc2428_bad) {
+                ret = execute(sess, "PASV", NULL);
+            }
+
+            if (ret != FTP_PASSIVE)
+                return FTP_NOPASSIVE;
+            if (!dtp_open_passive(sess))
+                return FTP_ERROR;
+
+            ret = execute_once(sess, verb, arg);
+            if (ret != FTP_READY) {
+                /* No transfer will use the data connection. */
+                NE_DEBUG(DEBUG_FTP, "ftp: Closing unused data socket.\n");
+                ne_sock_close(sess->dtpsock);
+                sess->dtpsock = NULL;
+            }
+        }
+    } while (ret == FTP_BROKEN && ++tries < 3);
+
+    /* Don't let FTP_BROKEN get out */
+    if (ret == FTP_BROKEN)
         ret = FTP_ERROR;
-
-        if (sess->rfc2428 != rfc2428_bad
-            && ne_iaddr_typeof(sess->pi_curaddr) == ne_iaddr_ipv6) {
-            ret = execute(sess, "EPSV", NULL);
-            if (ret == FTP_PASSIVE)
-                sess->rfc2428 = rfc2428_ok;
-        }
-        if ((sess->rfc2428 == rfc2428_unknown && ret != FTP_PASSIVE)
-            || sess->rfc2428 == rfc2428_bad) {
-            ret = execute(sess, "PASV", NULL);
-        }
-
-        if (ret != FTP_PASSIVE)
-            return FTP_NOPASSIVE;
-        if (!dtp_open_passive(sess))
-            return FTP_ERROR;
-        ret = execute(sess, verb, arg);
-    }
 
 #ifdef SC_FTP_SSL
     /* The server starts TLS on the data connection once it is ready
@@ -1296,12 +1337,6 @@ int ftp_open(ftp_session *sess)
         return FTP_OK;
     NE_DEBUG(DEBUG_FTP, "Opening socket to port %d\n", sess->pi_port);
 
-    /* Invalidate cwd, so a CWD is always used if needed. */
-    if (sess->cwd) {
-        ne_free(sess->cwd);
-        sess->cwd = NULL;
-    }
-
     /* Open TCP connection */
     fe_connection(fe_connecting, NULL);
     sess->pisock = ne_sock_create();
@@ -1351,10 +1386,24 @@ int ftp_open(ftp_session *sess)
         enum tran_mode mode = sess->mode;
 
         sess->mode = tran_unknown;
-        return set_mode(sess, mode);
+        ret = set_mode(sess, mode);
     }
 
-    return FTP_OK;
+    /* Likewise restore the working directory, since a command which
+     * is repeated after the connection broke may name a file relative
+     * to it. */
+    if (ret == FTP_OK && sess->cwd) {
+        char *cwd = sess->cwd;
+
+        sess->cwd = NULL;
+        ret = execute(sess, "CWD", cwd);
+        if (ret == FTP_OK)
+            sess->cwd = cwd;
+        else
+            ne_free(cwd);
+    }
+
+    return ret;
 }
 
 void ftp_set_error(ftp_session *sess, const char *error)

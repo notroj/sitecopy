@@ -50,6 +50,10 @@ Changes in release 0.17:
  - Apply usecwd for MDTM commands.
  - Stricter validation of EPSV responses.
  - Improve LIST parsing (Haolin Xue, Debian #496988)
+ - If the control connection is lost while starting a transfer or
+   listing, set up the data connection again after reconnecting,
+   and restore the working directory with "ftp usecwd"; the retry
+   failed before, e.g. with "425 No data connection".
 * DAV: Trust the saved server certificate for "http secure" sites.
 * SFTP:
  - Fix hang on connect against OpenSSH 4.2 and later
