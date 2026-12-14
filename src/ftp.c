@@ -468,7 +468,7 @@ static int send_file_ascii(ftp_session *sess, FILE *f, ne_off_t fsize)
     ne_off_t total = 0, lasttotal = 0;
 
     while (fgets(buffer, BUFSIZ - 1, f) != NULL) {
-        size_t buflen;
+        size_t buflen, readlen;
         char *pnt;
         int ret;
 
@@ -477,6 +477,10 @@ static int send_file_ascii(ftp_session *sess, FILE *f, ne_off_t fsize)
             return -1;
         }
 
+        /* Progress is counted in bytes read from the file, before
+         * the line ending is converted, as fsize is. */
+        readlen = strlen(buffer);
+
         pnt = strchr(buffer, '\r');
         if (pnt == NULL)
             pnt = strchr(buffer, '\n');
@@ -484,29 +488,30 @@ static int send_file_ascii(ftp_session *sess, FILE *f, ne_off_t fsize)
             *pnt++ = '\r';
             *pnt++ = '\n';
             buflen = pnt - buffer;
-        } else {
-            /* line with no CRLF. */
-            buflen = strlen(buffer);
         }
-        
-	ret = ne_sock_fullwrite(sess->dtpsock, buffer, buflen);
-	if (ret) {
-	    set_sockerr(sess, sess->dtpsock, _("Error sending file"), ret);
-	    return -1;
-	}
-	total += (pnt - buffer) + 2;
-	/* Only call progress every 4K otherwise it is way too 
-	 * chatty. */
-	if (total > lasttotal + 4096) {
-	    lasttotal = total;
-	    fe_transfer_progress(total, fsize);
-	}
+        else {
+            /* line with no CRLF. */
+            buflen = readlen;
+        }
+
+        ret = ne_sock_fullwrite(sess->dtpsock, buffer, buflen);
+        if (ret) {
+            set_sockerr(sess, sess->dtpsock, _("Error sending file"), ret);
+            return -1;
+        }
+        total += readlen;
+        /* Only call progress every 4K otherwise it is way too
+         * chatty. */
+        if (total > lasttotal + 4096) {
+            lasttotal = total;
+            fe_transfer_progress(total, fsize);
+        }
     }
 
     if (ferror(f)) {
-	int errnum = errno;
-	set_syserr(sess, _("Error reading file"), errnum);
-	return -1;
+        int errnum = errno;
+        set_syserr(sess, _("Error reading file"), errnum);
+        return -1;
     }
 
     return 0;

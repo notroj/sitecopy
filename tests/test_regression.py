@@ -421,3 +421,48 @@ def test_ftp_fetch_retry_reopens_data_connection(ftp_site):
     assert server.commands.count("USER test") == 2, server.commands
     assert data_commands(server.commands) == ["PASV", "LIST"] * 2, \
         server.commands
+
+# -- Progress of an ASCII-mode FTP upload ---------------------------------
+
+def upload_ascii(ftp_site, content):
+    """Upload a file "file.txt" of the given content in ASCII mode to
+    the scripted FTP server, and return the number of progress dots
+    printed and the data the server received."""
+    with open(ftp_site["rcfile"], "a") as fp:
+        fp.write('  ascii "*.txt"\n')
+    res = run_sitecopy(ftp_site, ["--init", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    (ftp_site["local"] / "file.txt").write_bytes(content)
+    res = run_sitecopy(ftp_site, ["--update", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    # Progress is shown as "Uploading file.txt: [....] done."
+    m = re.search(r"Uploading file\.txt: \[(\.*)\]", res.stdout)
+    assert m, res.stdout
+    return len(m.group(1)), ftp_site["server"].uploads.get("/file.txt")
+
+# Progress is reported each time the count passes another 4096 bytes,
+# so counting bytes read from the file there are at most size / 4096
+# reports.
+@pytest.mark.parametrize("content", [
+    pytest.param(b"\n" * 40000, id="empty-lines"),
+    pytest.param(b"a\n" * 20000, id="short-lines"),
+    pytest.param(b"ab\r\n" * 10000, id="crlf-lines"),
+])
+def test_ascii_upload_progress_count(ftp_site, content):
+    # The progress of an ASCII-mode upload counted each line ending in
+    # a bare LF as three bytes more than it occupies in the file, so
+    # the progress reached the size of the file long before it had
+    # been sent (#77).
+    dots, sent = upload_ascii(ftp_site, content)
+    assert sent == content.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    assert 1 <= dots <= len(content) // 4096, dots
+
+def test_ascii_upload_progress_no_newline(ftp_site):
+    # A line with no newline, one longer than the buffer or the last
+    # line of a file which doesn't end in one, was counted using a NULL
+    # pointer, making the count negative so that no further progress
+    # was reported for the file (#77).
+    content = b"x" * 100000
+    dots, sent = upload_ascii(ftp_site, content)
+    assert sent == content
+    assert len(content) // (4096 + 8192) <= dots <= len(content) // 4096, dots

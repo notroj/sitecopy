@@ -1,3 +1,7 @@
+Changes in release 0.18:
+* FTP: Fix the progress shown for an ASCII-mode upload, which
+  overstated the amount sent (#77).
+
 Changes in release 0.17:
 * Update to neon 0.37.1; require neon 0.29+.
 * Bundled expat, GNOME frontend removed.
