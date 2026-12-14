@@ -178,6 +178,7 @@ static void version(void);
 static void list_site_changes(struct site *);
 static int list_site_definitions(struct site *);
 static void init_sites(void);
+static void print_banner(struct site *site, enum action act);
 
 /* Width of the bar in cells. */
 #define BAR_WIDTH 24
@@ -576,12 +577,7 @@ int main(int argc, char *argv[])
 	
 	if (current->use_this || allsites) {
 	    if (!listflat && quiet == 0) {
-		/* Display the banner line */
-		const char *str_action = _(actions[action].doing);
-		printf(_("%s: %c%s site `%s' (on %s in %s)\n"), 
-			progname, toupper(*str_action), 
-			str_action+1, current->name, 
-			current->server.hostname, current->remote_root_user);
+		print_banner(current, action);
 	    }
 	    ret = act_on_site(current, action);
 	    /* Released already if the stored state was written. */
@@ -591,6 +587,25 @@ int main(int argc, char *argv[])
     }
     
     return ret;
+}
+
+/* Display the line introducing the action on SITE, giving its URL
+ * where it has one. */
+static void print_banner(struct site *site, enum action act)
+{
+    const char *doing = _(actions[act].doing);
+    char *url = site_url(site);
+
+    if (url) {
+        printf(_("%s: %c%s site `%s' (%s)\n"), progname, toupper(*doing),
+               doing + 1, site->name, url);
+        ne_free(url);
+    }
+    else {
+        printf(_("%s: %c%s site `%s' (on %s in %s)\n"), progname,
+               toupper(*doing), doing + 1, site->name,
+               site->server.hostname, site->remote_root_user);
+    }
 }
 
 /* Produce the normal listing output for the given site.

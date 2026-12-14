@@ -114,6 +114,29 @@ def test_site_urls(sitecopy_env):
     assert "Port: 21" in res.stdout
     assert "Server: example.com" in res.stdout
 
+BANNER_CONFIGS = [
+    ("protocol dav\n  remote /dav/", "(http://localhost/dav/)"),
+    ("protocol dav\n  http secure\n  port 8443\n  remote \"/a b/\"",
+     "(https://localhost:8443/a%20b/)"),
+    ("protocol ftp\n  port 21\n  remote /site/", "(ftp://localhost/site/)"),
+    ("protocol ftp\n  remote ~/site/", "(ftp://localhost/~/site/)"),
+    ("protocol sftp\n  port 2222\n  remote ~/",
+     "(sftp://localhost:2222/~/)"),
+    # No URL scheme for rsh: show the server and directory instead.
+    ("protocol rsh\n  remote /site/", "(on localhost in /site/)"),
+]
+
+@pytest.mark.parametrize("config,expected", BANNER_CONFIGS)
+def test_banner_url(tmp_path, config, expected):
+    """The line introducing each site gives the site's URL if it has
+    one."""
+    senv = make_sitecopy_env(tmp_path, "  " + config + "\n")
+    res = run_sitecopy(senv, ["--initialize", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    res = run_sitecopy(senv, ["--list", "testsite"])
+    assert res.stdout.splitlines()[0] == \
+        "sitecopy: Showing changes to site `testsite' " + expected
+
 REJECTED_CONFIGS = [
     ("dav", ["safe", "nooverwrite"],
      "Safe mode cannot be used in conjunction with nooverwrite"),

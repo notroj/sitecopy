@@ -54,6 +54,7 @@
 #include <ne_alloc.h>
 #include <ne_md5.h>
 #include <ne_socket.h>
+#include <ne_uri.h>
 
 #include "basename.h"
 
@@ -720,6 +721,57 @@ const char *site_get_protoname(struct site *site)
 	return site->driver->protocol_name;
     else
 	return site->proto_string;
+}
+
+char *site_url(const struct site *site)
+{
+    const char *scheme;
+    int defport;
+    ne_buffer *buf;
+    char *path;
+
+    switch (site->protocol) {
+    case siteproto_ftp:
+        scheme = site->ftp_secure ? "ftps" : "ftp";
+        defport = 21;
+        break;
+    case siteproto_dav:
+        scheme = site->http_secure ? "https" : "http";
+        defport = site->http_secure ? 443 : 80;
+        break;
+    case siteproto_sftp:
+        scheme = "sftp";
+        defport = 22;
+        break;
+    default:
+        return NULL;
+    }
+
+    if (site->server.hostname == NULL || site->remote_root == NULL)
+        return NULL;
+
+    buf = ne_buffer_create();
+    ne_buffer_concat(buf, scheme, "://", NULL);
+
+    /* An IPv6 address literal must be bracketed. */
+    if (strchr(site->server.hostname, ':') != NULL)
+        ne_buffer_concat(buf, "[", site->server.hostname, "]", NULL);
+    else
+        ne_buffer_zappend(buf, site->server.hostname);
+
+    if (site->server.port != 0 && site->server.port != defport)
+        ne_buffer_snprintf(buf, 20, ":%d", site->server.port);
+
+    if (site->remote_isrel)
+        ne_buffer_zappend(buf, "/~/");
+    else if (site->remote_root[0] != '/')
+        ne_buffer_zappend(buf, "/");
+
+    path = ne_path_escape(site->remote_root);
+    ne_buffer_zappend(buf, path);
+    ne_free(path);
+
+    return ne_buffer_finish(buf);
 }
 
 static int proto_init(struct site *site, void **session)
