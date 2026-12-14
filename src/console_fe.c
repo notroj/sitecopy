@@ -190,6 +190,9 @@ static void init_sites(void);
 /* The label is cut short rather than given fewer columns than this. */
 #define BAR_LABEL_MIN 16
 
+/* On a terminal narrower than this, dots are used. */
+#define BAR_MIN_COLUMNS 20
+
 static int bar_usable = -1; /* Non-zero if the terminal can show a bar. */
 static int bar_utf8, bar_colour;
 static char *bar_label; /* Label of the transfer in progress, or NULL. */
@@ -298,10 +301,8 @@ static void bar_draw(ne_off_t num, ne_off_t total)
     ne_buffer_zappend(buf, tail);
 
     if (width) {
-        int filled = (int)((double)num / total * width);
+        int filled = num < total ? (int)((double)num / total * width) : width;
 
-        if (filled > width)
-            filled = width;
         ne_buffer_concat(buf, bar_utf8 ? "" : "[",
                          bar_colour ? "\033[32m" : "", NULL);
         for (n = 0; n < width; n++) {
@@ -350,7 +351,7 @@ static void bar_start(const char *format, ...)
     }
 
     va_start(ap, format);
-    if (bar_usable) {
+    if (bar_usable && bar_columns() >= BAR_MIN_COLUMNS) {
         ne_vsnprintf(label, sizeof label, format, ap);
         len = strlen(label);
         if (len && label[len - 1] == '[')

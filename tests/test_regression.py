@@ -452,12 +452,30 @@ def test_update_progress_bar_long_name(site):
         site, ["--update", "testsite"],
         {"TERM": "xterm", "LC_ALL": "C.UTF-8", "NO_COLOR": "1"}, 60)
     assert status == 0, output
-    lines = [line for line in output.split("\r") if "\u25b1" in line]
+    lines = [line for line in output.split("\r")
+             if "\u25b0" in line or "\u25b1" in line]
     assert lines, repr(output)
     for line in lines:
-        assert re.match(r"\.\.\.x+/the-end\.bin: \u25b1", line), repr(line)
+        assert re.match(r"\.\.\.x+/the-end\.bin: [\u25b0\u25b1]", line), \
+            repr(line)
         assert len(line.replace("\x1b[K", "")) < 60, repr(line)
     assert "\r\x1b[KUploading %s: done.\r\n" % name in output, repr(output)
+
+def test_update_progress_dots_on_small_terminal(site):
+    # A terminal under 20 columns wide is too small for the bar, so
+    # progress is shown by a row of dots, as it is when the output is
+    # not a terminal.
+    res = run_sitecopy(site, ["--initialize", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+
+    (site["local"] / "big.bin").write_bytes(b"x" * 300000)
+    status, output = run_on_terminal(
+        site, ["--update", "testsite"],
+        {"TERM": "xterm", "LC_ALL": "C.UTF-8", "NO_COLOR": ""}, 19)
+    assert status == 0, output
+    assert re.search(r"^Uploading big\.bin: \[\.+\] done\.\r$", output,
+                     re.M), repr(output)
+    assert "\x1b" not in output, repr(output)
 
 def test_update_progress_dots_when_not_terminal(site):
     # When the output is not a terminal, progress is shown by a row
