@@ -76,7 +76,9 @@ change.
 Prefer neon's string and memory helpers (`ne_malloc`, `ne_strdup`,
 `ne_concat`, `ne_buffer_*`, `ne_snprintf`, `ne_strnzcpy`) over manual
 length arithmetic and fixed-size buffers, and free memory with
-`ne_free()`, not `free()`.  sitecopy supports neon 0.29
+`ne_free()`, not `free()`.  To append a string literal to an
+`ne_buffer`, use `ne_buffer_czappend(buf, "/")`, which takes its
+length at compile time, rather than `ne_buffer_zappend()`.  sitecopy supports neon 0.29
 and later (`NE_MINIMUM_VERSION(0, 29)` in `configure.ac`), so only use
 APIs present in 0.29; e.g. `ne_strhash()` and `ne_strparam()` need
 0.32 (see `neon/NEWS`).
