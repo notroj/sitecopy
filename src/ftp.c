@@ -667,25 +667,33 @@ static int dtp_handshake(ftp_session *sess)
         }
     }
 
+    NE_DEBUG(DEBUG_FTP, "ftp: TLS negotiated on data connection.\n");
     return FTP_OK;
 }
 #endif /* SC_FTP_SSL */
 
 /* Passively (client-connects) open the DTP socket ; return non-zero
  * on success. */
-static int dtp_open_passive(ftp_session *sess) 
+static int dtp_open_passive(ftp_session *sess)
 {
+    char addr[128];
     int ret;
+
+    ne_iaddr_print(sess->dtp_addr, addr, sizeof addr);
+    NE_DEBUG(DEBUG_FTP, "ftp: Connecting data socket to %s port %d\n",
+             addr, sess->dtp_port);
+
     sess->dtpsock = ne_sock_create();
     ret = ne_sock_connect(sess->dtpsock, sess->dtp_addr, sess->dtp_port);
     if (ret) {
-	set_sockerr(sess, sess->dtpsock, 
+        set_sockerr(sess, sess->dtpsock,
                     _("Could not connect passive data socket"), ret);
         ne_sock_close(sess->dtpsock);
-	return 0;
-    } else {
-	return 1;
+        return 0;
     }
+
+    NE_DEBUG(DEBUG_FTP, "ftp: Data socket connected.\n");
+    return 1;
 }
 
 /* Initializes the driver + connection.
@@ -858,6 +866,7 @@ static int dtp_open_active(ftp_session *sess, const char *verb,
     ne_snprintf(port, sizeof port, "%d,%d,%d,%d,%d,%d",
                 UC(a[0]), UC(a[1]), UC(a[2]), UC(a[3]),
                 UC(p[0]), UC(p[1]));
+    NE_DEBUG(DEBUG_FTP, "ftp: Listening for data connection on %s\n", port);
     ret = execute(sess, "PORT", port);
     if (ret != FTP_OK) {
         /* Failed to execute the PORT command - close the socket */
@@ -886,6 +895,8 @@ static int dtp_open_active(ftp_session *sess, const char *verb,
             ne_sock_close(sess->dtpsock);
             ret = FTP_ERROR;
         }
+        else
+            NE_DEBUG(DEBUG_FTP, "ftp: Accepted data connection.\n");
     }
 
     (void) close(listener);
