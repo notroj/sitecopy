@@ -903,3 +903,20 @@ def test_update_progress_columns_variable(ftp_site, value, bar):
         assert re.search(r"Uploading big\.bin: \[\.*\] done\.", output), \
             repr(output)
         assert "\x1b" not in output, repr(output)
+
+# -- Site given as a URL ----------------------------------------------------
+
+def test_url_site_relative_root(ftp_site):
+    # For a site named by a URL whose path begins "/~/", relative to
+    # the login directory, the first two characters of the directory
+    # were dropped: ftp://host/~/foobar/ used "obar/".
+    port = ftp_site["port"]
+    ftp_site["rcfile"].write_text(f"""
+site ftp://127.0.0.1:{port}/~/foobar/
+  local {ftp_site["local"]}
+  username test
+  password test
+""")
+    res = run_sitecopy(ftp_site, ["--fetch", "127.0.0.1"])
+    assert "LIST foobar/" in ftp_site["server"].commands, \
+        res.stdout + res.stderr
