@@ -606,40 +606,51 @@ int fe_accept_cert(const ne_ssl_certificate *cert, int failures)
 }
 
 int fe_login(fe_login_context ctx, const char *realm, const char *hostname,
-	     char *username, char *password) 
+             char *username, char *password)
 {
-    const char *server = 
-	(ctx==fe_login_server)?N_("server"):N_("proxy server");
+    const char *server =
+        ctx == fe_login_server ? N_("server") : N_("proxy server");
     char *tmp;
-    if (in_transfer) {
-	printf("]");
-    }
+
+    if (interrupted)
+        return -1;
+
+    if (in_transfer)
+        printf("]");
+
     if (realm) {
-	printf(_("Authentication required for %s on %s `%s':\n"), 
-	       realm, server, hostname);
-    } else {
-	printf(_("Authentication required on %s `%s':\n"), server, hostname);
+        printf(_("Authentication required for %s on %s `%s':\n"),
+               realm, server, hostname);
     }
+    else {
+        printf(_("Authentication required on %s `%s':\n"), server,
+               hostname);
+    }
+
     if (username[0] == '\0') {
-	if (get_username(_("Username: "), username)) {
-	    printf("\nAuthentication aborted!\n");
-	    return -1;
-	}
-    } else {
-	printf(_("Username: %s\n"), username);
-    }    
+        if (get_username(_("Username: "), username) || interrupted) {
+            printf(_("\nAuthentication aborted!\n"));
+            return -1;
+        }
+    }
+    else {
+        printf(_("Username: %s\n"), username);
+    }
+
+    /* An empty password aborts: glibc's getpass() returns an empty
+     * string, not NULL, at end of input and if the read is
+     * interrupted by Ctrl-C, so this also catches those. */
     tmp = getpass(_("Password: "));
-    if (tmp == NULL) {
-	/* joe: my Linux getpass doesn't say it will ever return NULL, 
-	 * but, just to be sure... */
-	return -1;
+    if (tmp == NULL || tmp[0] == '\0' || interrupted) {
+        printf(_("Authentication aborted!\n"));
+        return -1;
     }
 
     ne_strnzcpy(password, tmp, FE_LBUFSIZ);
 
     if (in_transfer) {
-	printf(_("Retrying: ["));
-	upload_sofar = 0;
+        printf(_("Retrying: ["));
+        upload_sofar = 0;
     }
     return 0;
 }

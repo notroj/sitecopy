@@ -1,6 +1,9 @@
 Changes in release 0.18:
 * FTP: Fix the progress shown for an ASCII-mode upload, which
   overstated the amount sent (#77).
+* Authentication prompts can now be quit: an empty password, end of
+  input or Ctrl-C aborts, and WebDAV gives up after three failed
+  attempts, asking for the username again on each retry.
 
 Changes in release 0.17:
 * Update to neon 0.37.1; require neon 0.29+.

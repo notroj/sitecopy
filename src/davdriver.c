@@ -118,6 +118,10 @@ static int get_proxy_port(struct site *site)
     return 8080;
 }
 
+/* Number of times the user is prompted for credentials before
+ * authentication fails. */
+#define MAX_AUTH_ATTEMPTS (3)
+
 static int auth_common(void *userdata, fe_login_context ctx,
                        const char *realm, int attempt,
                        char *username, char *password)
@@ -129,6 +133,16 @@ static int auth_common(void *userdata, fe_login_context ctx,
         ne_strnzcpy(password, host->password, FE_LBUFSIZ);
         return attempt;
     }
+
+    /* Give up after a few wrong guesses rather than prompting
+     * forever. */
+    if (attempt >= MAX_AUTH_ATTEMPTS)
+        return -1;
+
+    /* After a failed attempt, prompt for the username again too, in
+     * case that was what was wrong. */
+    if (attempt > 0)
+        username[0] = '\0';
 
     return fe_login(ctx, realm, host->hostname, username, password);
 }

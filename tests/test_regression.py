@@ -7,17 +7,20 @@ Tests for bugs which are not fixed yet are strict xfails: fixing the
 bug turns the test into a pass, which then must be recorded by
 removing the xfail marker."""
 
+import http.server
 import os
 import re
 import resource
 import select
 import signal
 import subprocess
+import threading
 import time
 
 import pytest
 
 from common import *
+from conftest import make_sitecopy_env
 
 pytestmark = [pytest.mark.protocol("ftp"), pytest.mark.default_config]
 
@@ -466,3 +469,120 @@ def test_ascii_upload_progress_no_newline(ftp_site):
     dots, sent = upload_ascii(ftp_site, content)
     assert sent == content
     assert len(content) // (4096 + 8192) <= dots <= len(content) // 4096, dots
+
+# -- Authentication prompts -----------------------------------------------
+
+class _Unauthorized(http.server.BaseHTTPRequestHandler):
+    """Refuse every request with 401, recording the Authorization
+    header (or None) of each."""
+    def _refuse(self):
+        self.server.auths.append(self.headers.get("Authorization"))
+        length = int(self.headers.get("Content-Length") or 0)
+        if length:
+            self.rfile.read(length)
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="test"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    do_GET = do_PROPFIND = do_OPTIONS = do_HEAD = _refuse
+
+    def log_message(self, *args):
+        pass
+
+@pytest.fixture
+def unauthorized_dav(tmp_path):
+    """A WebDAV site with no password configured, on an HTTP server
+    which refuses every request with 401."""
+    server = http.server.HTTPServer(("127.0.0.1", 0), _Unauthorized)
+    server.auths = []
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    senv = make_sitecopy_env(tmp_path, f"""\
+  port {server.server_address[1]}
+  remote /dav/
+  protocol dav
+""")
+    senv["rcfile"].write_text(senv["rcfile"].read_text().replace(
+        "server localhost", "server 127.0.0.1"))
+    senv["server"] = server
+    yield senv
+    server.shutdown()
+    server.server_close()
+
+def run_prompting(senv, args, input):
+    """Run sitecopy with no controlling terminal, so that getpass()
+    reads the password from standard input, failing the test if it
+    does not exit within 30 seconds."""
+    proc = subprocess.Popen(
+        ["./sitecopy", "--rcfile", str(senv["rcfile"]),
+         "--storepath", str(senv["store"])] + args,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        out, err = proc.communicate(input, timeout=30)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        out, err = proc.communicate()
+        pytest.fail("sitecopy kept prompting:\n" + out[-2000:])
+    return proc.returncode, out + err
+
+def test_auth_prompt_gives_up(unauthorized_dav):
+    # Wrong credentials were prompted for again forever, and after the
+    # first attempt only the password was asked for, so a mistyped
+    # username could not be corrected.
+    res = run_sitecopy(unauthorized_dav, ["--init", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    status, output = run_prompting(unauthorized_dav,
+                                   ["--fetch", "testsite"],
+                                   "user\npass\n" * 10)
+    assert status != 0, output
+    assert output.count("Username:") == 3, output
+    auths = [a for a in unauthorized_dav["server"].auths if a]
+    assert len(auths) == 3, unauthorized_dav["server"].auths
+
+def test_auth_prompt_eof(unauthorized_dav):
+    # End of input at the password prompt gave an empty password,
+    # which was sent, and the prompt repeated forever.
+    res = run_sitecopy(unauthorized_dav, ["--init", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    status, output = run_prompting(unauthorized_dav,
+                                   ["--fetch", "testsite"], "user\n")
+    assert status != 0, output
+    assert "Authentication aborted!" in output, output
+    assert not any(unauthorized_dav["server"].auths), \
+        unauthorized_dav["server"].auths
+
+def test_auth_prompt_interrupt(unauthorized_dav):
+    # Ctrl-C at the password prompt made getpass() return an empty
+    # password, which was sent, and the prompt repeated forever.
+    res = run_sitecopy(unauthorized_dav, ["--init", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    proc = subprocess.Popen(
+        ["./sitecopy", "--rcfile", str(unauthorized_dav["rcfile"]),
+         "--storepath", str(unauthorized_dav["store"]),
+         "--fetch", "testsite"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, start_new_session=True)
+    os.set_blocking(proc.stdout.fileno(), False)
+    proc.stdin.write(b"user\n")
+    proc.stdin.flush()
+    output = b""
+    deadline = time.monotonic() + 30
+    while b"Password:" not in output and time.monotonic() < deadline:
+        select.select([proc.stdout], [], [], 1)
+        output += proc.stdout.read() or b""
+    assert b"Password:" in output, output
+    proc.send_signal(signal.SIGINT)
+    try:
+        proc.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        pytest.fail("sitecopy kept prompting after SIGINT")
+    os.set_blocking(proc.stdout.fileno(), True)
+    output += proc.stdout.read()
+    proc.stdin.close()
+    assert proc.returncode != 0, output
+    assert output.count(b"Password:") == 1, output
+    assert not any(unauthorized_dav["server"].auths), \
+        unauthorized_dav["server"].auths
