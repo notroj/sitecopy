@@ -573,10 +573,17 @@ def test_auth_prompt_interrupt(unauthorized_dav):
         select.select([proc.stdout], [], [], 1)
         output += proc.stdout.read() or b""
     assert b"Password:" in output, output
-    proc.send_signal(signal.SIGINT)
-    try:
-        proc.wait(timeout=30)
-    except subprocess.TimeoutExpired:
+    # The prompt is printed before getpass() starts to read, so a
+    # signal may arrive before the read and not interrupt it; send it
+    # again until sitecopy exits.
+    for _ in range(30):
+        proc.send_signal(signal.SIGINT)
+        try:
+            proc.wait(timeout=1)
+            break
+        except subprocess.TimeoutExpired:
+            pass
+    else:
         proc.kill()
         pytest.fail("sitecopy kept prompting after SIGINT")
     os.set_blocking(proc.stdout.fileno(), True)
