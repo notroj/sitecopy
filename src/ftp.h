@@ -72,6 +72,11 @@ int ftp_open(ftp_session *sess); /* Performs the login procedure */
 int ftp_set_server(ftp_session *sess, struct site_host *server);
 void ftp_set_passive(ftp_session *sess, int use_passive);
 void ftp_set_usecwd(ftp_session *sess, int use_cwd);
+/* Set the timeouts used for the control and data connections, in
+ * seconds: READ_TIMEOUT for reads, CONNECT_TIMEOUT for connecting.
+ * Zero for either keeps the default. */
+void ftp_set_timeouts(ftp_session *sess, int read_timeout,
+                      int connect_timeout);
 
 #ifdef SC_FTP_SSL
 /* Use FTP over TLS (RFC 4217) for the session: TLS is negotiated with

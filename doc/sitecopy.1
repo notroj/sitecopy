@@ -310,6 +310,11 @@ A site definition is made up of a series of lines:
 .BR "proxy-server " proxy-name
 .br
 .BR "   proxy-port " "port-number ]"
+.br
+ [
+.BR "timeout " "seconds ]"
+ [
+.BR "connect-timeout " "seconds ]"
  [ 
 .BR "url " "siteURL ]"
 .br
@@ -383,6 +388,19 @@ and
 .B proxy-port
 keys may be used to specify a proxy server to use. Proxy servers
 are currently only supported for WebDAV.
+
+The
+.B timeout
+key gives the number of seconds to wait for the server to respond
+before giving up, for example if the connection is lost.  By default
+this is 120 seconds.
+The
+.B connect-timeout
+key gives the number of seconds to wait when connecting to the
+server; by default, the connection attempt is left to time out as
+the operating system decides, which may take several minutes.  Both
+take a positive number of seconds, and apply to FTP and WebDAV
+only.
 
 If the FTP server does not support passive (PASV) mode, then
 the key

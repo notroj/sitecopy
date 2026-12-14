@@ -26,6 +26,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #ifdef HAVE_STRING_H
 #include <string.h>
 #endif
@@ -134,6 +135,22 @@ static int parse_site_name(struct site *site, const char *name)
 
     ne_uri_free(&uri);
 
+    return 0;
+}
+
+/* Parse VAL as a timeout in seconds, a positive integer, storing it
+ * in *TIMEOUT.  Returns non-zero if VAL is not valid. */
+static int parse_timeout(const char *val, int *timeout)
+{
+    char *end;
+    long n;
+
+    errno = 0;
+    n = strtol(val, &end, 10);
+    if (end == val || *end != '\0' || errno || n <= 0 || n > INT_MAX)
+        return -1;
+
+    *timeout = n;
     return 0;
 }
 
@@ -416,6 +433,14 @@ int rcfile_read(struct site **sites)
             }
             else if (strcmp(key, "port") == 0) {
                 this_site->server.port = atoi(val);
+            }
+            else if (strcmp(key, "timeout") == 0) {
+                if (parse_timeout(val, &this_site->read_timeout))
+                    ret = RC_CORRUPT;
+            }
+            else if (strcmp(key, "connect-timeout") == 0) {
+                if (parse_timeout(val, &this_site->connect_timeout))
+                    ret = RC_CORRUPT;
             }
             else if (strcmp(key, "proxy-server") == 0) {
                 this_site->proxy.hostname = ne_strdup(val);

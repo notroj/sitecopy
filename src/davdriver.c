@@ -245,6 +245,11 @@ static int init(void **session, struct site *site)
 
     ne_set_notifier(sess, notify_status, NULL);
 
+    if (site->read_timeout)
+        ne_set_read_timeout(sess, site->read_timeout);
+    if (site->connect_timeout)
+        ne_set_connect_timeout(sess, site->connect_timeout);
+
     if (site->http_limit) {
         ne_set_session_flag(sess, NE_SESSFLAG_PERSIST, 0);
     }

@@ -9,6 +9,9 @@ Changes in release 0.18:
 * A warning or prompt printed while a file is being updated, such as
   a request for a password, goes on lines of its own rather than in
   the middle of the line for the file (Debian #655527, #474929, #39).
+* New "timeout" and "connect-timeout" rcfile options give the time to
+  wait, in seconds, for the server to respond and for a connection to
+  be made, for FTP and WebDAV (#2, Debian #199827).
 
 Changes in release 0.17:
 * Update to neon 0.37.1; require neon 0.29+.
