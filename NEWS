@@ -15,6 +15,10 @@ Changes in release 0.18:
 * Fix safe mode refusing to upload a file uploaded before it was enabled.
 * Fix the count of items to update shown by --list with nodelete.
 * Fix an update with lowercase after --fetch deleting the fetched files.
+* The line introducing each site shows the site's URL, if it has one.
+* Fix a site URL with a path relative to the login directory
+  ("ftp://host/~/dir/"), which dropped the first two characters
+  of the directory.
 
 Changes in release 0.17:
 * Update to neon 0.37.1; require neon 0.29+.
@@ -28,7 +32,6 @@ Changes in release 0.17:
 * Various compilation warning fixes.
 * Use exit status 0 for --version and --help.
 * Allow URL as site name in rcfile.
-* The line introducing each site shows the site's URL, if it has one.
 * Various options improvements and cleanups:
  - The "ftp showquit" and "http expect" options are removed; neither
    was ever implemented.  Both are still accepted, and ignored, so
