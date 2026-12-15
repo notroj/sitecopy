@@ -143,7 +143,8 @@ dnl Check for stuff
 AC_CHECK_FUNCS(setlocale nl_langinfo)
 
 AC_CHECK_HEADERS(stdarg.h string.h strings.h sys/time.h regex.h \
-	locale.h langinfo.h stdlib.h unistd.h limits.h sys/select.h fcntl.h)
+	locale.h langinfo.h stdlib.h unistd.h limits.h sys/select.h fcntl.h \
+	sys/ioctl.h)
 
 dnl Used for the length argument of getsockname and friends.
 AC_CHECK_TYPES([socklen_t],,

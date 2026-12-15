@@ -7,15 +7,21 @@ Tests for bugs which are not fixed yet are strict xfails: fixing the
 bug turns the test into a pass, which then must be recorded by
 removing the xfail marker."""
 
+import fcntl
 import http.server
+import locale
 import os
+import pty
 import re
 import resource
 import select
 import signal
+import struct
 import subprocess
+import termios
 import threading
 import time
+import unicodedata
 
 import pytest
 
@@ -593,3 +599,307 @@ def test_auth_prompt_interrupt(unauthorized_dav):
     assert output.count(b"Password:") == 1, output
     assert not any(unauthorized_dav["server"].auths), \
         unauthorized_dav["server"].auths
+
+def run_on_terminal(site, args, env, columns=100, answers=()):
+    """Run sitecopy with its standard input and output on a terminal
+    of the given width, returning the exit status and the output.  If
+    answers are given, the terminal is made the controlling terminal
+    (from which passwords are read), and for each (prompt, reply) pair
+    in turn, reply is typed once the output ends with prompt."""
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ,
+                struct.pack("HHHH", 24, columns, 0, 0))
+
+    def controlling_terminal():
+        os.setsid()
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+    answers = list(answers)
+    cmd, header = sitecopy_command(site, args)
+    proc = subprocess.Popen(cmd, stdin=slave if answers else subprocess.DEVNULL,
+                            stdout=slave, stderr=slave,
+                            preexec_fn=controlling_terminal if answers
+                            else None,
+                            env=dict(os.environ, **env))
+    os.close(slave)
+    output = b""
+    while select.select([master], [], [], 60)[0]:
+        try:
+            data = os.read(master, 4096)
+        except OSError:
+            # EIO: the terminal has been closed.
+            break
+        if not data:
+            break
+        output += data
+        if answers and output.rstrip().endswith(answers[0][0].encode()):
+            os.write(master, answers.pop(0)[1].encode())
+    os.close(master)
+    status = proc.wait(timeout=60)
+    output = output.decode("utf-8")
+    log_sitecopy_result(header, "---- exit status %d\n---- terminal:\n%s\n"
+                        % (status, output))
+    assert not answers, "not prompted for %r: %r" % (answers, output)
+    return status, output
+
+def utf8_supported():
+    """Return whether sitecopy can draw a bar in UTF-8: the C.UTF-8
+    locale must exist, and sitecopy be built with nl_langinfo."""
+    try:
+        locale.setlocale(locale.LC_CTYPE, "C.UTF-8")
+    except locale.Error:
+        return False
+    finally:
+        locale.setlocale(locale.LC_CTYPE, "")
+    with open("config.h") as fp:
+        return "#define HAVE_NL_LANGINFO 1" in fp.read()
+
+needs_utf8 = pytest.mark.skipif(not utf8_supported(),
+                                reason="no UTF-8 support for the bar")
+
+@pytest.mark.parametrize("lang, columns, bar", [
+    pytest.param("C.UTF-8", 100, "\u25b1", marks=needs_utf8),
+    ("C", 100, "[\x1b[32m"),
+    ("C", 40, None),
+], ids=["utf8", "ascii", "narrow"])
+def test_update_progress_bar(site, lang, columns, bar):
+    # On a terminal, the progress of an upload is shown by a bar
+    # redrawn in place, which is erased once the upload is complete;
+    # the bar is left out if the terminal is too narrow for it.
+    res = run_sitecopy(site, ["--initialize", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+
+    (site["local"] / "big.bin").write_bytes(b"x" * 300000)
+    status, output = run_on_terminal(
+        site, ["--update", "testsite"],
+        {"TERM": "xterm", "LC_ALL": lang, "NO_COLOR": ""}, columns)
+    assert status == 0, output
+    if bar:
+        assert bar in output, repr(output)
+        assert re.search(r" +\d+%\x1b\[K", output), repr(output)
+    else:
+        assert "\u25b1" not in output and "[\x1b" not in output, \
+            repr(output)
+        assert "%\x1b[K" in output, repr(output)
+    assert "\r\x1b[KUploading big.bin: done.\r\n" in output, repr(output)
+    assert "[." not in output, repr(output)
+    # A line which is redrawn never reaches the last column of the
+    # terminal.
+    for line in output.split("\r"):
+        if line.endswith("\x1b[K"):
+            plain = re.sub(r"\x1b\[[0-9;]*[mK]", "", line)
+            assert len(plain) < columns, repr(line)
+
+    assert_no_update(site)
+
+@needs_utf8
+def test_update_progress_bar_long_name(site):
+    # A name too long for the line is cut short at its start while
+    # the bar is drawn, and shown in full once the upload is complete,
+    # however long it is.
+    res = run_sitecopy(site, ["--initialize", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+
+    name = "/".join("dir%d-" % n + "x" * 200 for n in range(6)) \
+        + "/the-end.bin"
+    (site["local"] / name).parent.mkdir(parents=True)
+    (site["local"] / name).write_bytes(b"x" * 300000)
+    status, output = run_on_terminal(
+        site, ["--update", "testsite"],
+        {"TERM": "xterm", "LC_ALL": "C.UTF-8", "NO_COLOR": "1"}, 60)
+    assert status == 0, output
+    lines = [line for line in output.split("\r")
+             if "\u25b0" in line or "\u25b1" in line]
+    assert lines, repr(output)
+    for line in lines:
+        assert re.match(r"\.\.\.x+/the-end\.bin: [\u25b0\u25b1]", line), \
+            repr(line)
+        assert len(line.replace("\x1b[K", "")) < 60, repr(line)
+    assert "\r\x1b[KUploading %s: done.\r\n" % name in output, repr(output)
+
+def test_update_progress_dots_on_small_terminal(site):
+    # A terminal under 20 columns wide is too small for the bar, so
+    # progress is shown by a row of dots, as it is when the output is
+    # not a terminal.
+    res = run_sitecopy(site, ["--initialize", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+
+    (site["local"] / "big.bin").write_bytes(b"x" * 300000)
+    status, output = run_on_terminal(
+        site, ["--update", "testsite"],
+        {"TERM": "xterm", "LC_ALL": "C.UTF-8", "NO_COLOR": ""}, 19)
+    assert status == 0, output
+    assert re.search(r"^Uploading big\.bin: \[\.+\] done\.\r$", output,
+                     re.M), repr(output)
+    assert "\x1b" not in output, repr(output)
+
+def test_update_progress_dots_when_not_terminal(site):
+    # When the output is not a terminal, progress is shown by a row
+    # of dots, and no escape sequences are used.
+    res = run_sitecopy(site, ["--initialize", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+
+    (site["local"] / "big.bin").write_bytes(b"x" * 300000)
+    res = run_sitecopy(site, ["--update", "testsite"],
+                       env=dict(os.environ, TERM="xterm"))
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert re.search(r"^Uploading big\.bin: \[\.+\] done\.$", res.stdout,
+                     re.M), res.stdout
+    assert "\x1b" not in res.stdout and "\r" not in res.stdout, res.stdout
+
+# -- Debian #655527, #474929: other output lands mid-line -----------------
+
+class AuthOnPutHandler(http.server.BaseHTTPRequestHandler):
+    """A WebDAV server, just enough for an update, which asks for
+    authentication for each PUT without credentials."""
+
+    def log_message(self, *args):
+        pass
+
+    def _reply(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length:
+            self.rfile.read(length)
+        if self.command == "PUT" and not self.headers.get("Authorization"):
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="test"')
+        else:
+            self.send_response(201 if self.command in ("PUT", "MKCOL")
+                               else 200)
+        self.send_header("DAV", "1")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    do_OPTIONS = do_PUT = do_MKCOL = do_DELETE = _reply
+
+@pytest.mark.parametrize("term", ["dumb", "xterm"])
+def test_update_prompt_not_mid_line(tmp_path, term):
+    # A prompt for credentials during an upload was printed after the
+    # start of the line for the file ("Uploading a.txt: [..]Authentic
+    # ation required..."), and the result after the prompt ("Retrying:
+    # [..] done.").  With a bar, the bar was left above the prompt.
+    # The prompt now goes on lines of its own, and the line for the
+    # file is printed again before the result.
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+                                             AuthOnPutHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        senv = make_sitecopy_env(tmp_path, f"""\
+  port {server.server_port}
+  remote /site/
+  protocol webdav
+""")
+        senv["rcfile"].write_text(senv["rcfile"].read_text().replace(
+            "server localhost", "server 127.0.0.1"))
+        res = run_sitecopy(senv, ["--initialize", "testsite"])
+        assert res.returncode == 0, res.stdout + res.stderr
+        (senv["local"] / "a.txt").write_text("Some content\n")
+
+        status, output = run_on_terminal(
+            senv, ["--update", "testsite"],
+            {"TERM": term, "LC_ALL": "C.UTF-8", "NO_COLOR": "1"}, 80,
+            answers=[("Username:", "test\n"), ("Password:", "secret\n")])
+    finally:
+        server.shutdown()
+
+    assert status == 0, output
+    # What is left on the terminal of the line with the prompt, after
+    # any carriage return and erasure, is the prompt alone.
+    lines = output.replace("\x1b[K", "").split("\r\n")
+    prompt = [line for line in lines if "Authentication required" in line]
+    assert len(prompt) == 1, repr(output)
+    assert prompt[0].split("\r")[-1].startswith("Authentication required"), \
+        repr(output)
+    assert "Retrying" not in output, repr(output)
+    if term == "dumb":
+        assert "\x1b" not in output, repr(output)
+        assert re.search(r"\r\nUploading a\.txt: \[\.*\r\nAuthentication",
+                         output), repr(output)
+        assert re.search(r"\r\nUploading a\.txt: \[\.*\] done\.\r\n",
+                         output), repr(output)
+    else:
+        # The bar is erased before the prompt.
+        assert re.search(r"\x1b\[K\r\x1b\[KAuthentication", output), \
+            repr(output)
+        assert "\r\x1b[KUploading a.txt: done.\r\n" in output, repr(output)
+
+# -- Drawing the label of the bar -----------------------------------------
+
+def bar_lines(output):
+    """Return the lines of the bar as drawn, without escape sequences."""
+    return [re.sub(r"\x1b\[[0-9;]*[mK]", "", line)
+            for line in output.split("\r") if line.endswith("\x1b[K")]
+
+def display_width(text):
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1
+               for c in text)
+
+@needs_utf8
+def test_update_progress_bar_wide_name(ftp_site):
+    # The width of the label was counted using the width of the
+    # character before each one, the first counted with an
+    # uninitialised width, so a label with wide characters was cut
+    # shorter than it needed to be.
+    res = run_sitecopy(ftp_site, ["--initialize", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    name = "ab" * 10 + "\u6f22" * 30 + "b.bin"
+    (ftp_site["local"] / name).write_bytes(b"x" * 100000)
+    status, output = run_on_terminal(
+        ftp_site, ["--update", "testsite"],
+        {"TERM": "xterm", "LC_ALL": "C.UTF-8", "NO_COLOR": "1"}, 50)
+    assert status == 0, output
+    lines = [line for line in bar_lines(output) if "\u25b1" in line]
+    assert lines, repr(output)
+    for line in lines:
+        assert line.startswith("..."), repr(line)
+        assert display_width(line) < 50, repr(line)
+        # Of the 49 columns used, 26 are for the bar and 5 for the
+        # percentage, leaving 18 for the label, or 17 if the next
+        # character is a wide one.
+        label = re.split("[\u25b0\u25b1]", line)[0]
+        assert display_width(label) in (17, 18), repr(line)
+    assert "\r\x1b[KUploading %s: done.\r\n" % name in output, repr(output)
+
+def test_update_progress_bar_control_characters(ftp_site):
+    # A newline or tab in the name of a file was written as it is in
+    # the bar's label, so that the label spread over two lines, and
+    # was not erased when redrawn.
+    res = run_sitecopy(ftp_site, ["--initialize", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    name = "two\nlines\tand tab.bin"
+    (ftp_site["local"] / name).write_bytes(b"x" * 100000)
+    status, output = run_on_terminal(
+        ftp_site, ["--update", "testsite"],
+        {"TERM": "xterm", "LC_ALL": "C", "NO_COLOR": "1"}, 80)
+    assert status == 0, output
+    lines = bar_lines(output)
+    assert lines, repr(output)
+    for line in lines:
+        assert "\n" not in line and "\t" not in line, repr(line)
+    assert any("Uploading two?lines?and tab.bin: [" in line
+               for line in lines), repr(output)
+
+@pytest.mark.parametrize("value, bar", [
+    ("12x", True),
+    ("99999999999999999999", True),
+    ("12", False),
+])
+def test_update_progress_columns_variable(ftp_site, value, bar):
+    # If the terminal does not give its width, $COLUMNS is used, but
+    # "12x" was taken as 12 columns and an out-of-range value was
+    # undefined; anything but a number is now ignored, in favour of
+    # 80 columns.  Below 20 columns dots are used rather than a bar.
+    res = run_sitecopy(ftp_site, ["--initialize", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    (ftp_site["local"] / "big.bin").write_bytes(b"x" * 100000)
+    status, output = run_on_terminal(
+        ftp_site, ["--update", "testsite"],
+        {"TERM": "xterm", "LC_ALL": "C", "NO_COLOR": "1",
+         "COLUMNS": value}, 0)
+    assert status == 0, output
+    if bar:
+        assert "\r\x1b[KUploading big.bin: done.\r\n" in output, repr(output)
+    else:
+        assert re.search(r"Uploading big\.bin: \[\.*\] done\.", output), \
+            repr(output)
+        assert "\x1b" not in output, repr(output)
