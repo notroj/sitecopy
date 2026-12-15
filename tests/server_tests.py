@@ -315,8 +315,6 @@ def test_nodelete(site):
     assert "Deleting" not in res.stdout
     assert "a.txt" in remote_tree(site)
 
-@pytest.mark.xfail(strict=True, reason="--list counts the deleted items "
-                   "which nodelete leaves on the server as items to update")
 @pytest.mark.site_lines("nodelete")
 def test_nodelete_list_count(site):
     setup_site(site, {"a.txt": "A\n", "b.txt": "B\n"})
