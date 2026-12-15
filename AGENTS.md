@@ -253,7 +253,9 @@ as sub-items under a heading, as earlier releases do, e.g.:
 
 Format:
 
-    Short summary sentence:
+    Short summary sentence.
+
+    Fixes #N.
 
     * src/file.c (function_name): Describe what changed.
       (other_function): Describe what changed here.
@@ -270,12 +272,13 @@ Rules:
 - Continuation lines are indented by two spaces; separate entries for
   different files with a blank line.
 - Write complete sentences in the imperative/present tense, starting
-  with a capital letter and ending with a full stop.  Describe *what*
-  changed in the entries; put the *why* in the free-text paragraph.
-- Keep the free-text paragraph short: two or three sentences saying
-  what was wrong and what the change does.  The detail of the
-  implementation belongs in the entries, and background or discussion
-  in the issue or pull request, not in the commit message.
+  with a capital letter and ending with a full stop.
+- The message is only the summary line, the issue references (see
+  "Referencing issues"), if any, and the entries.  Don't add
+  explanatory paragraphs describing the bug, the old behaviour or the
+  design: the summary line says what the change does, the entries say
+  what changed where, and the code and its comments explain the rest.
+  Background and discussion belong in the issue or pull request.
 - Use the conventional phrasings: `New function.`, `New file.`,
   `Removed.`, `Removed; replaced by foo.`, `Use foo.`, `Declare and
   document the above.`, `Update.`
@@ -284,8 +287,8 @@ Rules:
   entry, e.g. `* NEWS: Update.` or
   `* src/lsparser.c (ls_init): Initialize curdir to empty string.`
 - For a change with no functional effect (a simplification, or
-  converting code to the code style), don't add an explanatory
-  paragraph; describe it in the entry and end it with `(no functional
+  converting code to the code style), describe it in the entry and
+  end it with `(no functional
   change).`, e.g.
   `* src/sites.c (update_create_directories): Simplify (no functional change).`
 - Reference bugs as described in "Referencing issues" below.
@@ -328,9 +331,9 @@ GitHub issues and pull requests of notroj/sitecopy are referenced as
 `#N`; bugs in other trackers as `Debian bug #NNNNNN` (in `NEWS`, the
 shorter `Debian #NNNNNN`), or by full URL for any other tracker.
 
-- In the commit message, describe the bug and mention the issue in
-  the explanatory paragraph.  If the commit fully resolves a GitHub
-  issue, end the paragraph with a line `Fixes #N.`: GitHub closes
+- In the commit message, put the references on a line of their own
+  after the summary line.  If the commit fully resolves a GitHub
+  issue, write `Fixes #N.`: GitHub closes
   the issue when the commit reaches master.  If it only partially
   addresses the issue, or is merely related, write `See #N.`
   instead, never a closing keyword (`Fixes`, `Closes`, `Resolves`),
@@ -349,9 +352,7 @@ Example:
 
     Fix fetch of a file with a leading space in its name.
 
-    The FTP LIST parser skipped all whitespace before the file name,
-    so " foo" was fetched as "foo" (Debian bug #496988).
-    Fixes #13.
+    Fixes #13, see Debian bug #496988.
 
     * src/lsparser.c (ls_parse): Skip exactly one space before the
       file name.
