@@ -14,6 +14,7 @@ Changes in release 0.18:
   be made, for FTP and WebDAV (#2, Debian #199827).
 * Fix safe mode refusing to upload a file uploaded before it was enabled.
 * Fix the count of items to update shown by --list with nodelete.
+* Fix an update with lowercase after --fetch deleting the fetched files.
 
 Changes in release 0.17:
 * Update to neon 0.37.1; require neon 0.29+.

@@ -102,6 +102,18 @@ static struct site_file *file_insert(enum file_type type, struct site *site)
     return file;
 }
 
+/* Returns whether the filenames a and b name the same file.  With
+ * lowercase, the names differing only in case name the same file on
+ * the server, so match; e.g. a fetched name is the lower-cased form
+ * of the local name. */
+static int file_names_match(const char *a, const char *b,
+                            const struct site *site)
+{
+    if (site->lowercase)
+        return ne_strcasecmp(a, b) == 0;
+    return strcmp(a, b) == 0;
+}
+
 #define FS_ALPHA(f) ((struct file_state *) (((char *)(f)) + alpha_off))
 #define FS_BETA(f) ((struct file_state *) (((char *)(f)) + beta_off))
 
@@ -132,7 +144,7 @@ static struct site_file *file_set(enum file_type type, struct file_state *state,
 
         if (beta->exists && direct == NULL
             && file->type == type
-            && strcmp(beta->filename, state->filename) == 0) {
+            && file_names_match(beta->filename, state->filename, site)) {
             /* Direct match found! */
             NE_DEBUG(DEBUG_FILES, "Direct match found.\n");
             direct = file;
