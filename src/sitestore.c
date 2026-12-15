@@ -454,8 +454,9 @@ static int start_element(void *userdata, int parent,
         ne_buffer_clear(doc->cdata);
 
     if (state == SITE_ELM_item) {
-        /* Clear current stored state */
+        /* Clear current stored and server state */
         memset(&doc->stored, 0, sizeof doc->stored);
+        memset(&doc->server, 0, sizeof doc->server);
         /* Initialize perms bits to invalid state */
         doc->stored.mode = INVALID_MODE;
     }

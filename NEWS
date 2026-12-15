@@ -12,6 +12,7 @@ Changes in release 0.18:
 * New "timeout" and "connect-timeout" rcfile options give the time to
   wait, in seconds, for the server to respond and for a connection to
   be made, for FTP and WebDAV (#2, Debian #199827).
+* Fix safe mode refusing to upload a file uploaded before it was enabled.
 
 Changes in release 0.17:
 * Update to neon 0.37.1; require neon 0.29+.
