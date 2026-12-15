@@ -1725,8 +1725,11 @@ static int act_on_site(struct site *site, enum action act)
                 printf(_("%s: Warning: Current state method differs from stored in site `%s'.\n%s: All existing files will appear changed (use catchup?).\n"), progname, site->name, progname);
             }
             if (site->remote_is_different) {
-                int count = site->numchanged + site->numdeleted
-                    + site->nummoved + site->numnew;
+                /* Deleted items left on the server by nodelete
+                 * are not updated. */
+                int count = site->numchanged + site->nummoved
+                    + site->numnew
+                    + (site->nodelete ? 0 : site->numdeleted);
                 if (count > 1) {
                     printf(_("%s: The remote site needs updating (%d items to update).\n"), progname, count);
                 }
