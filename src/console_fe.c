@@ -29,6 +29,7 @@
 #include <sys/stat.h>
 
 #include <stdio.h>
+#include <stdarg.h>
 #ifdef HAVE_STRING_H
 #include <string.h>
 #endif
@@ -44,10 +45,21 @@
 #ifdef HAVE_ERRNO_H
 #include <errno.h>
 #endif
+#include <limits.h>
 
 #ifdef HAVE_LOCALE_H
 #include <locale.h>
 #endif
+#ifdef HAVE_LANGINFO_H
+#include <langinfo.h>
+#endif
+#ifdef HAVE_SYS_TIME_H
+#include <sys/time.h>
+#endif
+#ifdef HAVE_SYS_IOCTL_H
+#include <sys/ioctl.h>
+#endif
+#include <wchar.h>
 
 #include <assert.h>
 #include <signal.h>
@@ -166,6 +178,346 @@ static void version(void);
 static void list_site_changes(struct site *);
 static int list_site_definitions(struct site *);
 static void init_sites(void);
+
+/* Width of the bar in cells. */
+#define BAR_WIDTH 24
+
+/* The label is cut short rather than given fewer columns than this. */
+#define BAR_LABEL_MIN 16
+
+/* On a terminal narrower than this, dots are used. */
+#define BAR_MIN_COLUMNS 20
+
+static int bar_usable = -1; /* Non-zero if the terminal can show a bar. */
+static int bar_utf8, bar_colour;
+static char *bar_label; /* Label of the transfer in progress, or NULL. */
+static int bar_drawn;   /* Non-zero if the cursor is on the bar's line. */
+static double bar_last; /* Time at which the bar was last drawn. */
+
+/* The line for each item updated is printed in two parts: the start,
+ * naming the item, then the result once the item is done.  Anything
+ * else printed in between, such as a warning or a prompt, goes on a
+ * line of its own, and the start is printed again before the
+ * result. */
+static char *line_label; /* Start of the line for the item, or NULL. */
+static int line_open;    /* Non-zero if line_label ends the output. */
+
+static double bar_time(void)
+{
+    struct timeval tv;
+
+    gettimeofday(&tv, NULL);
+    return tv.tv_sec + tv.tv_usec / 1000000.0;
+}
+
+/* Returns the width of the terminal in columns. */
+static int bar_columns(void)
+{
+    const char *env = getenv("COLUMNS");
+#ifdef TIOCGWINSZ
+    struct winsize ws;
+
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0)
+        return ws.ws_col;
+#endif
+
+    if (env) {
+        char *end;
+        long cols;
+
+        errno = 0;
+        cols = strtol(env, &end, 10);
+        if (errno == 0 && end != env && *end == '\0'
+            && cols > 0 && cols <= INT_MAX)
+            return (int)cols;
+    }
+
+    return 80;
+}
+
+/* Returns the length in bytes of the character at the start of str,
+ * and sets *width to the number of columns of the terminal which it
+ * uses. */
+static size_t bar_char(const char *str, int *width)
+{
+    mbstate_t state;
+    wchar_t wc;
+    size_t ret;
+
+    memset(&state, 0, sizeof state);
+    ret = mbrtowc(&wc, str, strlen(str), &state);
+    *width = 1;
+    if (ret == 0 || ret == (size_t)-1 || ret == (size_t)-2) {
+        /* Not valid in this locale; take it as a single byte. */
+        return 1;
+    }
+    if (wcwidth(wc) >= 0)
+        *width = wcwidth(wc);
+
+    return ret;
+}
+
+/* Returns the longest tail of str which fits in max columns of the
+ * terminal, and sets *cols to the number of columns which the whole
+ * of str uses. */
+static const char *bar_tail(const char *str, int max, int *cols)
+{
+    const char *p;
+    int width, excess;
+
+    *cols = 0;
+    p = str;
+    while (*p) {
+        p += bar_char(p, &width);
+        *cols += width;
+    }
+
+    excess = *cols - max;
+    p = str;
+    while (*p && excess > 0) {
+        p += bar_char(p, &width);
+        excess -= width;
+    }
+
+    return p;
+}
+
+/* Returns a copy of str, to be freed with ne_free, in which each
+ * control character, such as a newline or tab in the name of a file,
+ * is replaced by "?", so that it cannot move the cursor. */
+static char *bar_visible(const char *str)
+{
+    char *ret = ne_strdup(str), *p;
+
+    for (p = ret; *p; p++) {
+        if ((unsigned char)*p < 0x20 || *p == 0x7f)
+            *p = '?';
+    }
+
+    return ret;
+}
+
+/* Draw the line for the transfer in progress, of which num bytes of
+ * total are complete: the label, the bar if there is room, then the
+ * percentage complete.  Only the label is drawn if the total is not
+ * known. */
+static void bar_draw(ne_off_t num, ne_off_t total)
+{
+    ne_buffer *buf = ne_buffer_create();
+    /* The last column is left empty, so that the terminal never
+     * wraps the line. */
+    int avail = bar_columns() - 1, cols, n, width = 0;
+    char percent[16] = "", *label = bar_visible(bar_label);
+    const char *tail;
+
+    if (total > 0) {
+        ne_snprintf(percent, sizeof percent, " %3d%%",
+                    num < total ? (int)(100.0 * num / total) : 100);
+        bar_tail(label, avail, &cols);
+        /* The bar is left out if there is no room for it. */
+        if (avail - BAR_WIDTH - 2 - (int)strlen(percent)
+            >= (cols < BAR_LABEL_MIN ? cols : BAR_LABEL_MIN))
+            width = BAR_WIDTH;
+    }
+
+    avail -= (width ? width + 2 : 0) + (int)strlen(percent);
+    if (avail < 0)
+        avail = 0;
+
+    ne_buffer_czappend(buf, "\r");
+    /* A label which is too long loses its start, since the name of
+     * the file is at the end. */
+    tail = bar_tail(label, avail, &cols);
+    if (tail != label) {
+        tail = bar_tail(label, avail > 3 ? avail - 3 : 0, &cols);
+        if (avail >= 3)
+            ne_buffer_czappend(buf, "...");
+    }
+    ne_buffer_zappend(buf, tail);
+
+    if (width) {
+        int filled = num < total ? (int)((double)num / total * width) : width;
+
+        ne_buffer_concat(buf, bar_utf8 ? "" : "[",
+                         bar_colour ? "\033[32m" : "", NULL);
+        for (n = 0; n < width; n++) {
+            if (n == filled && bar_colour)
+                ne_buffer_czappend(buf, "\033[90m");
+            if (n < filled)
+                ne_buffer_zappend(buf, bar_utf8 ? "▰" : "=");
+            else if (bar_utf8)
+                ne_buffer_czappend(buf, "▱");
+            else
+                ne_buffer_zappend(buf, n == filled ? ">" : " ");
+        }
+        ne_buffer_concat(buf, bar_colour ? "\033[0m" : "",
+                         bar_utf8 ? "" : "]", NULL);
+    }
+
+    /* Erase whatever is left of the line as last drawn. */
+    ne_buffer_concat(buf, percent, "\033[K", NULL);
+    fwrite(buf->data, 1, ne_buffer_size(buf), stdout);
+    fflush(stdout);
+    ne_buffer_destroy(buf);
+    ne_free(label);
+    bar_drawn = 1;
+}
+
+static void line_set(const char *format, va_list ap)
+    ne_attribute((format(printf, 1, 0)));
+
+/* Set the start of the line for an item from the printf-style format
+ * and arguments, without printing it. */
+static void line_set(const char *format, va_list ap)
+{
+    va_list aq;
+    int len;
+
+    if (line_label)
+        ne_free(line_label);
+    va_copy(aq, ap);
+    len = vsnprintf(NULL, 0, format, aq);
+    va_end(aq);
+    line_label = ne_malloc(len > 0 ? len + 1 : 1);
+    if (len > 0)
+        vsnprintf(line_label, len + 1, format, ap);
+    else
+        line_label[0] = '\0';
+    bar_label = NULL;
+    line_open = bar_drawn = 0;
+}
+
+/* Print the start of the line for the item, unless it ends the output
+ * already. */
+static void line_resume(void)
+{
+    if (line_label && !line_open) {
+        fputs(line_label, stdout);
+        fflush(stdout);
+        line_open = 1;
+    }
+}
+
+static void line_start(const char *format, ...)
+    ne_attribute((format(printf, 1, 2)));
+
+/* Begin the line for an item, given by the printf-style format and
+ * arguments. */
+static void line_start(const char *format, ...)
+{
+    va_list ap;
+
+    va_start(ap, format);
+    line_set(format, ap);
+    va_end(ap);
+    line_resume();
+}
+
+/* Called before printing anything other than the line for an item.
+ * A bar is erased, and is drawn again by the next update; otherwise
+ * the unfinished line is ended. */
+static void line_break(void)
+{
+    if (bar_label) {
+        if (bar_drawn)
+            fputs("\r\033[K", stdout);
+        bar_drawn = 0;
+        bar_last = 0.0;
+    }
+    else if (line_open)
+        putchar('\n');
+    line_open = 0;
+}
+
+/* Forget the line for the item, which has been finished. */
+static void line_end(void)
+{
+    if (line_label)
+        ne_free(line_label);
+    line_label = bar_label = NULL;
+    line_open = bar_drawn = 0;
+}
+
+static void line_finish(const char *format, ...)
+    ne_attribute((format(printf, 1, 2)));
+
+/* End the line for an item with the result, given by the printf-style
+ * format and arguments. */
+static void line_finish(const char *format, ...)
+{
+    va_list ap;
+
+    line_resume();
+    va_start(ap, format);
+    vprintf(format, ap);
+    va_end(ap);
+    line_end();
+}
+
+static void bar_start(const char *format, ...)
+    ne_attribute((format(printf, 1, 2)));
+
+/* Begin the line for the transfer of a file.  The printf-style
+ * format and arguments give the label for the file, ending with the
+ * "[" which opens the row of dots. */
+static void bar_start(const char *format, ...)
+{
+    va_list ap;
+    size_t len;
+
+    if (bar_usable == -1) {
+        const char *term = getenv("TERM"), *no_colour = getenv("NO_COLOR");
+
+        bar_usable = isatty(STDOUT_FILENO) && term
+            && strcmp(term, "dumb") != 0;
+        bar_colour = no_colour == NULL || no_colour[0] == '\0';
+#ifdef HAVE_NL_LANGINFO
+        bar_utf8 = strcmp(nl_langinfo(CODESET), "UTF-8") == 0;
+#endif
+    }
+
+    va_start(ap, format);
+    line_set(format, ap);
+    va_end(ap);
+    if (bar_usable && bar_columns() >= BAR_MIN_COLUMNS) {
+        len = strlen(line_label);
+        if (len && line_label[len - 1] == '[')
+            line_label[len - 1] = '\0';
+        bar_label = line_label;
+        bar_last = 0.0;
+        bar_draw(0, -1);
+    }
+    else
+        line_resume();
+}
+
+static void bar_finish(const char *dots_format, const char *format, ...)
+    ne_attribute((format(printf, 2, 3)));
+
+/* End the line for a transfer with the result, given by the
+ * printf-style format and arguments.  If a bar was being drawn it is
+ * erased, to leave the label and the result.  If dots were used,
+ * dots_format is used in place of format: it takes the same
+ * arguments, and begins with the "]" which closes the row of dots. */
+static void bar_finish(const char *dots_format, const char *format, ...)
+{
+    va_list ap;
+
+    if (bar_label) {
+        /* The label is printed in full, even if it is too long for
+         * the line, since the line is not redrawn again. */
+        printf("%s%s", bar_drawn ? "\r\033[K" : "", bar_label);
+    }
+    else {
+        line_resume();
+        format = dots_format;
+    }
+
+    va_start(ap, format);
+    vprintf(format, ap);
+    va_end(ap);
+    line_end();
+}
 
 int main(int argc, char *argv[])
 {
@@ -582,22 +934,23 @@ int fe_accept_cert(const ne_ssl_certificate *cert, int failures)
 
     ne_ssl_cert_digest(cert, fprint);
 
+    line_break();
     puts(_("WARNING: Server certificate is not trusted."));
-    
+
     if (id)
         printf(_("Certificate was issued for server `%s'.\n"), id);
     else
         puts(_("WARNING: Certificate does not specify a server"));
-    
+
     printf(_("Fingerprint: %s\n"), fprint);
 
     dn = ne_ssl_readable_dname(ne_ssl_cert_subject(cert));
     printf(_("Issued to: %s\n"), dn);
-    free(dn);
+    ne_free(dn);
 
     dn = ne_ssl_readable_dname(ne_ssl_cert_issuer(cert));
     printf(_("Issued by: %s\n"), dn);
-    free(dn);
+    ne_free(dn);
 
     printf(_("Do you wish to accept this certificate? (y/n) "));
     fflush(stdout);
@@ -615,8 +968,7 @@ int fe_login(fe_login_context ctx, const char *realm, const char *hostname,
     if (interrupted)
         return -1;
 
-    if (in_transfer)
-        printf("]");
+    line_break();
 
     if (realm) {
         printf(_("Authentication required for %s on %s `%s':\n"),
@@ -648,10 +1000,8 @@ int fe_login(fe_login_context ctx, const char *realm, const char *hostname,
 
     ne_strnzcpy(password, tmp, FE_LBUFSIZ);
 
-    if (in_transfer) {
-        printf(_("Retrying: ["));
+    if (in_transfer)
         upload_sofar = 0;
-    }
     return 0;
 }
 
@@ -660,6 +1010,7 @@ int fe_decrypt_clicert(const ne_ssl_client_cert *cert, char *password)
     const char *name = ne_ssl_clicert_name(cert);
     char *tmp;
 
+    line_break();
     printf(_("%s: Encrypted client certificate configured%s%s.\n"),
            progname, name ? ": " : "", name ? name : "");
 
@@ -674,17 +1025,17 @@ int fe_decrypt_clicert(const ne_ssl_client_cert *cert, char *password)
 
 void fe_warning(const char *descr, const char *reason, const char *err)
 {
+    line_break();
     printf("%s: Warning", progname);
-    if (reason != NULL) {
-	printf(" on `%s':\n", reason);
-    } else {
-	printf(":\n");
-    }
-    printf("%s", descr);
-    if (err != NULL) 
-	printf(" - %s\n", err);
+    if (reason != NULL)
+        printf(" on `%s':\n", reason);
     else
-	printf("\n");
+        printf(":\n");
+    printf("%s", descr);
+    if (err != NULL)
+        printf(" - %s\n", err);
+    else
+        printf("\n");
 }
 
 static void interrupt_handler(int signo)
@@ -768,48 +1119,43 @@ void fe_checksumming(const char *filename)
 {
     switch (quiet) {
     case 0:
-	in_transfer = 0;
-	printf(_("Checksumming %s: ["), filename);
-	fflush(stdout);
-	break;
+        in_transfer = 0;
+        line_start(_("Checksumming %s: ["), filename);
+        break;
     case 1:
-	printf("%s\n", filename);
+        printf("%s\n", filename);
+        break;
     default:
-	break;
+        break;
     }
 }
 
 void fe_checksummed(const char *file, int success, const char *err)
 {
-    switch (quiet) {
-    case 0:
-	if (success) {
-	    printf(_("] done.\n"));
-	} else {
-	    printf(_("] failed:\n%s\n"), err);
-	}
-    default:
-	break;
+    if (quiet == 0) {
+        if (success)
+            line_finish(_("] done.\n"));
+        else
+            line_finish(_("] failed:\n%s\n"), err);
     }
 }
 
 void fe_setting_perms(const struct site_file *file)
 {
     if (quiet == 0) {
-	printf(_("Setting permissions on %s%s: "), file_name(file),
-               file->type == file_dir ? "/" : "");
-	fflush(stdout);
+        line_start(_("Setting permissions on %s%s: "), file_name(file),
+                   file->type == file_dir ? "/" : "");
     }
 }
 
-void fe_set_perms(const struct site_file *file, int success, const char *error)
+void fe_set_perms(const struct site_file *file, int success,
+                  const char *error)
 {
     if (quiet == 0) {
-	if (success) {
-	    printf(_("done.\n"));
-	} else {
-	    printf(_("failed:\n%s\n"), error);
-	}
+        if (success)
+            line_finish(_("done.\n"));
+        else
+            line_finish(_("failed:\n%s\n"), error);
     }
 }
 
@@ -817,54 +1163,57 @@ void fe_set_perms(const struct site_file *file, int success, const char *error)
 void fe_updating(const struct site_file *file)
 {
     if (quiet) {
-	if (quiet == 1) {
-	    printf("%s\n", file_name(file));
-	}
-	return;
+        if (quiet == 1) {
+            printf("%s\n", file_name(file));
+        }
+        return;
     }
 
     in_transfer = 0;
     switch (file->type) {
     case file_dir:
-	if (file->diff == file_new) {
-	    printf(_("Creating %s/: "), file_name(file));
-	} else {
-	    printf(_("Deleting %s/: "), file_name(file));
-	}
-	break;
+        if (file->diff == file_new) {
+            line_start(_("Creating %s/: "), file_name(file));
+        }
+        else {
+            line_start(_("Deleting %s/: "), file_name(file));
+        }
+        break;
     case file_file:
-	switch (file->diff) {
-	case file_changed:
-	case file_new: 
-	    printf(_("Uploading %s: ["), file_name(file)); 
-	    break;
-	case file_deleted: 
-	    printf(_("Deleting %s: "), file_name(file));
-	    break;
-	case file_moved: 
-	    printf(_("Moving %s->%s: "), file->stored.filename,
-		   file->local.filename); 
-	    break;
-	default:
-	    assert(0);
-	    break;
-	}
-	break;
+        switch (file->diff) {
+        case file_changed:
+        case file_new:
+            bar_start(_("Uploading %s: ["), file_name(file));
+            break;
+        case file_deleted:
+            line_start(_("Deleting %s: "), file_name(file));
+            break;
+        case file_moved:
+            line_start(_("Moving %s->%s: "), file->stored.filename,
+                       file->local.filename);
+            break;
+        default:
+            assert(0);
+            break;
+        }
+        break;
     case file_link:
-	switch (file->diff) {
-	case file_changed:
-	    printf(_("Changing %s: "), file_name(file)); break;
-	case file_new:
-	    printf(_("Creating %s: "), file_name(file)); break;
-	case file_deleted:
-	    printf(_("Deleting %s: "), file_name(file)); break;
-	default:
-	    assert(0);
-	}
-	break;
+        switch (file->diff) {
+        case file_changed:
+            line_start(_("Changing %s: "), file_name(file));
+            break;
+        case file_new:
+            line_start(_("Creating %s: "), file_name(file));
+            break;
+        case file_deleted:
+            line_start(_("Deleting %s: "), file_name(file));
+            break;
+        default:
+            assert(0);
+        }
+        break;
     }
 
-    fflush(stdout);
 }
 
 void fe_updated(const struct site_file *file, int success, const char *error)
@@ -887,10 +1236,10 @@ void fe_updated(const struct site_file *file, int success, const char *error)
     if (file->type == file_dir
         || (file->diff != file_changed && file->diff != file_new)) {
         if (success) {
-            printf(_("done.\n"));
+            line_finish(_("done.\n"));
         }
         else {
-            printf(_("failed:%c%s\n"), wrap, error);
+            line_finish(_("failed:%c%s\n"), wrap, error);
         }
     }
     else {
@@ -898,14 +1247,16 @@ void fe_updated(const struct site_file *file, int success, const char *error)
             if (show_progress) {
                 double prog = (100 * (double)upload_sofar) / (double)upload_total;
                 if (upload_total == 0) prog = 0;
-                printf("] done. (%.0f%% finished)\n", prog);
+                bar_finish("] done. (%.0f%% finished)\n",
+                           "done. (%.0f%% finished)\n", prog);
             }
             else {
-                printf(_("] done.\n"));
+                bar_finish(_("] done.\n"), _("done.\n"));
             }
         }
         else {
-            printf(_("] failed:%c%s\n"), wrap, error);
+            bar_finish(_("] failed:%c%s\n"), _("failed:%c%s\n"),
+                       wrap, error);
         }
     }
 }
@@ -913,60 +1264,64 @@ void fe_updated(const struct site_file *file, int success, const char *error)
 void fe_synching(const struct site_file *file)
 {
     if (quiet) {
-	printf("%s\n", file_name(file));
-	return;
+        printf("%s\n", file_name(file));
+        return;
     }
 
     in_transfer = 0;
     switch (file->type) {
     case file_dir:
-	if (file->diff != file_new) {
-	    printf(_("Creating %s/: "), file_name(file));
-	} else {
-	    printf(_("Deleting %s/: "), file_name(file));
-	}
-	break;
+        if (file->diff != file_new) {
+            line_start(_("Creating %s/: "), file_name(file));
+        }
+        else {
+            line_start(_("Deleting %s/: "), file_name(file));
+        }
+        break;
     case file_file:
-	switch (file->diff) {
-	case file_changed:
-	case file_deleted: 
-	    printf(_("Downloading %s: ["), file_name(file)); 
-	    break;
-	case file_new: 
-	    printf(_("Deleting %s: "), file_name(file)); 
-	    break;
-	case file_moved: 
-	    printf(_("Moving %s->%s: "), file->local.filename,
-		   file->stored.filename); 
-	    break;
-	default: 
-	    break;
-	    }
+        switch (file->diff) {
+        case file_changed:
+        case file_deleted:
+            bar_start(_("Downloading %s: ["), file_name(file));
+            break;
+        case file_new:
+            line_start(_("Deleting %s: "), file_name(file));
+            break;
+        case file_moved:
+            line_start(_("Moving %s->%s: "), file->local.filename,
+                       file->stored.filename);
+            break;
+        default:
+            break;
+        }
+        break;
     case file_link:
-	/* TODO-ng */
-	break;
+        /* TODO-ng */
+        break;
     }
-    fflush(stdout);
-
 }
 
-void fe_synched(const struct site_file *file, int success, const char *error) 
+void fe_synched(const struct site_file *file, int success, const char *error)
 {
     if (quiet)
-	return;
-    if ((file->type == file_dir) || 
-	(file->diff!=file_changed && file->diff!=file_deleted)) {
-	if (success) {
-	    printf(_("done.\n"));
-	} else {
-	    printf(_("failed:\n%s\n"), error);
-	}
-    } else {
-	if (success) {
-	    printf(_("] done.\n"));
-	} else {
-	    printf(_("] failed:\n%s\n"), error);
-	}
+        return;
+
+    if (file->type == file_dir
+        || (file->diff != file_changed && file->diff != file_deleted)) {
+        if (success) {
+            line_finish(_("done.\n"));
+        }
+        else {
+            line_finish(_("failed:\n%s\n"), error);
+        }
+    }
+    else {
+        if (success) {
+            bar_finish(_("] done.\n"), _("done.\n"));
+        }
+        else {
+            bar_finish(_("] failed:\n%s\n"), _("failed:\n%s\n"), error);
+        }
     }
 }
 
@@ -989,12 +1344,24 @@ void fe_verified(const char *name, enum file_diff match)
     printf(_("%s: %s\n"), state, name);
 }
 
-void fe_transfer_progress(ne_off_t num, ne_off_t total) 
+void fe_transfer_progress(ne_off_t num, ne_off_t total)
 {
     if (quiet == 0) {
-	putchar('.');
-	fflush(stdout);
-	in_transfer = 1;
+        if (bar_label) {
+            double now = bar_time();
+
+            /* Redraw the bar at most ten times a second. */
+            if (now - bar_last >= 0.1 || now < bar_last) {
+                bar_draw(num, total);
+                bar_last = now;
+            }
+        }
+        else {
+            line_resume();
+            putchar('.');
+            fflush(stdout);
+        }
+        in_transfer = 1;
     }
 }
 

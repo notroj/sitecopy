@@ -3,6 +3,12 @@ Changes in release 0.18:
   overstated the amount sent (#77).
 * Empty password, end of input or Ctrl-C at a login prompt aborts.
 * WebDAV: Give up after three failed logins (was: prompt forever).
+* On a terminal, the progress of each upload and download is shown
+  by a bar redrawn in place, with the percentage complete, rather
+  than by a row of dots (#76).
+* A warning or prompt printed while a file is being updated, such as
+  a request for a password, goes on lines of its own rather than in
+  the middle of the line for the file (Debian #655527, #474929, #39).
 
 Changes in release 0.17:
 * Update to neon 0.37.1; require neon 0.29+.
