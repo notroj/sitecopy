@@ -348,9 +348,6 @@ def test_lowercase(site):
     res = update_and_check(site)
     assert "Uploading Dir/File.TXT" in res.stdout
 
-@pytest.mark.xfail(strict=True, reason="after --fetch, the update tries "
-                   "to create the mixed-case directory again, which fails, "
-                   "and deletes the file fetched from the server")
 @pytest.mark.site_lines("lowercase")
 def test_lowercase_after_fetch(site):
     setup_site(site, {"Dir/": None, "Dir/File.TXT": "Mixed\n"})
