@@ -244,6 +244,13 @@ start a new section above it for the next version (e.g.
 `Changes in release 0.18:` after 0.17), and add the entry there.
 Never add entries to the section of a released version.
 
+Each `NEWS` entry is a single short line saying what changed for the
+user; the details belong in the commit message.  Group related entries
+as sub-items under a heading, as earlier releases do, e.g.:
+
+    * FTP:
+     - Fix progress shown for ASCII-mode uploads (#77).
+
 Format:
 
     Short summary sentence:
