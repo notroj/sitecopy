@@ -818,9 +818,25 @@ int ftp_mkdir(ftp_session *sess, const char *dir)
     return execute(sess, "MKD", dir);
 }
  
-/* Renames or moves a file */
+/* Renames or moves a file.  In usecwd mode, the destination is
+ * named relative to the working directory if it is in the same
+ * directory as the source, otherwise by its absolute name. */
 int ftp_move(ftp_session *sess, const char *from, const char *to)
 {
+    const char *fullfrom = from;
+    int ret;
+
+    if ((ret = maybe_chdir(sess, &from)) != FTP_OK)
+        return ret;
+
+    if (from != fullfrom) {
+        size_t dirlen = from - fullfrom; /* including the slash */
+
+        if (strncmp(to, fullfrom, dirlen) == 0
+            && strchr(to + dirlen, '/') == NULL)
+            to += dirlen;
+    }
+
     if (execute(sess, "RNFR", from) == FTP_FILEMORE)
         return execute(sess, "RNTO", to);
     return FTP_ERROR;
@@ -828,11 +844,21 @@ int ftp_move(ftp_session *sess, const char *from, const char *to)
 
 int ftp_delete(ftp_session *sess, const char *filename)
 {
+    int ret;
+
+    if ((ret = maybe_chdir(sess, &filename)) != FTP_OK)
+        return ret;
+
     return execute(sess, "DELE", filename);
 }
 
 int ftp_rmdir(ftp_session *sess, const char *filename)
 {
+    int ret;
+
+    if ((ret = maybe_chdir(sess, &filename)) != FTP_OK)
+        return ret;
+
     return execute(sess, "RMD", filename);
 }
 
@@ -956,6 +982,10 @@ static int dtp_open_active(ftp_session *sess, const char *verb,
 int ftp_chmod(ftp_session *sess, const char *filename, const mode_t mode)
 {
     char cmd[24];
+    int ret;
+
+    if ((ret = maybe_chdir(sess, &filename)) != FTP_OK)
+        return ret;
 
     ne_snprintf(cmd, sizeof cmd, "SITE CHMOD %03o", (unsigned)(mode & 0777));
     return execute(sess, cmd, filename);
@@ -1089,7 +1119,8 @@ static int maybe_chdir(ftp_session *sess, const char **remotefile)
     slash = strrchr(fn, '/'); /* can't be NULL since fn[0] == '/'. */
     *remotefile = slash + 1;
 
-    dir = ne_strndup(fn, slash - fn);
+    /* A file in the root directory is in "/", not "". */
+    dir = slash == fn ? ne_strdup("/") : ne_strndup(fn, slash - fn);
 
     if (sess->cwd == NULL || strcmp(dir, sess->cwd) != 0) {
         ret = execute(sess, "CWD", dir);
@@ -1214,6 +1245,7 @@ int ftp_get(ftp_session *sess, const char *localfile, const char *remotefile,
     }
 
     if (set_mode(sess, ascii?tran_ascii:tran_binary) == FTP_OK
+        && maybe_chdir(sess, &remotefile) == FTP_OK
         && ftp_data_open(sess, "RETR", remotefile) == FTP_READY) {
         int clo, errnum = 0;
 
@@ -1245,6 +1277,9 @@ ftp_read_file(ftp_session *sess, const char *remotefile,
     /* Always use binary mode */
     if (set_mode(sess, tran_binary))
 	return FTP_ERROR;
+
+    if (maybe_chdir(sess, &remotefile) != FTP_OK)
+        return FTP_ERROR;
 
     if (ftp_data_open(sess, "RETR", remotefile) == FTP_READY) {
 	char buffer[BUFSIZ];
