@@ -238,12 +238,33 @@ def pytest_generate_tests(metafunc):
         params.append(pytest.param(config, id=config.id, marks=marks))
     metafunc.parametrize("site_config", params)
 
+def network_args():
+    """Return the podman run arguments for the container network.
+
+    With rootless podman using pasta (the default from podman 5), a
+    connection to a published port on the host's ::1 is forwarded to
+    the address pasta last saw the container use: the unspecified
+    address, hence ::1, until the container first sends from its
+    link-local address, and that address afterwards.  An FTP control
+    connection made before the switch arrives on ::1, and the server
+    listens for the session's passive data connections on that
+    address, but data connections made after the switch go to the
+    link-local address, so are refused, and the server gives up with
+    425 after a minute.  --host-lo-to-ns-lo forwards connections to
+    ::1 (or 127.0.0.1) always."""
+    run = subprocess.run(["podman", "info", "--format",
+                          "{{.Host.RootlessNetworkCmd}}"],
+                         capture_output=True, text=True)
+    if run.returncode == 0 and run.stdout.strip() == "pasta":
+        return ["--network", "pasta:--host-lo-to-ns-lo"]
+    return []
+
 def run_container(image, ports, wait_port, command=(), run_args=()):
     """Run the given container image detached, publishing the given
     list of port specs, with the given arguments for its entrypoint if
     any, and additional arguments for podman run, and wait until
     wait_port accepts connections.  Returns the container ID."""
-    cmd = ["podman", "run", "--rm", "-d"] + list(run_args)
+    cmd = ["podman", "run", "--rm", "-d"] + network_args() + list(run_args)
     for port in ports:
         cmd += ["-p", port]
     run = subprocess.run(cmd + [image] + list(command),
