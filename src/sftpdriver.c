@@ -426,5 +426,7 @@ const struct proto_driver sftp_driver = {
     error,
     get_dummy_port,
     get_dummy_port,
-    "sftp/ssh"
+    "sftp/ssh",
+    NULL, /* lock_site */
+    NULL  /* unlock_site */
 };

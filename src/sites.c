@@ -820,56 +820,103 @@ static int proto_init(struct site *site, void **session)
 }
 
 
+/* Take the lock on the remote site for an update, if the site is
+ * configured to and the protocol can, recording its token in the lock
+ * file.  Returns SITE_OK, or a SITE_* error code. */
+static int update_lock_site(struct site *site, void *session)
+{
+    char *token;
+    int ret;
+
+    if (!site->http_lock || site->driver->lock_site == NULL)
+        return SITE_OK;
+
+    ret = CALL(lock_site)(session, site->remote_root, &token);
+    if (ret != SITE_OK)
+        return ret;
+
+    NE_DEBUG(DEBUG_FILES, "update: locked site, token %s\n", token);
+    ret = site_record_lock_token(site, token);
+    ne_free(token);
+    if (ret != SITE_OK) {
+        /* The lock must not be held without a record of it. */
+        (void) CALL(unlock_site)(session);
+        return ret;
+    }
+
+    return SITE_OK;
+}
+
 /* Updates the remote site.
- * 
+ *
  * Executes each of the site_update_* functions in turn (if their
- * guard evaluates to true). 
+ * guard evaluates to true).
  */
 int site_update(struct site *site)
 {
     int ret = 0, num;
     const struct handler {
-	int (*func)(struct site *, void *session);
-	int guard;
+        int (*func)(struct site *, void *session);
+        int guard;
     } handlers[] = {
-	{ update_delete_files, !site->nodelete },
-	{ update_create_directories, 1 },
-	{ update_move_files, site->checkmoved },
-	{ update_files, 1 },
-	{ update_links, site->symlinks == sitesym_maintain },
-	{ update_delete_directories, !site->nodelete },
-	{ NULL, 1 }
+        { update_delete_files, !site->nodelete },
+        { update_create_directories, 1 },
+        { update_move_files, site->checkmoved },
+        { update_files, 1 },
+        { update_links, site->symlinks == sitesym_maintain },
+        { update_delete_directories, !site->nodelete },
+        { NULL, 1 }
     };
     void *session;
 
     ret = proto_init(site, &session);
     if (ret != SITE_OK) {
-	proto_finish(site, session);
-	return ret;
+        proto_finish(site, session);
+        return ret;
     }
-    
+
+    /* Fail before changing anything if the site cannot be locked. */
+    ret = update_lock_site(site, session);
+    if (ret != SITE_OK) {
+        /* A failure to record the lock leaves its own error. */
+        if (site->last_error == NULL)
+            proto_finish(site, session);
+        else
+            CALL(finish)(session);
+        return ret;
+    }
+
     for (num = 0; handlers[num].func != NULL && !fe_interrupted()
-	     && (ret == 0 || site->keep_going);
-	 num++) {
-	if (handlers[num].guard) {
-	    int newret;
-	    newret = (*handlers[num].func)(site, session);
-	    if (newret != 0) {
-		ret = newret;
-	    }
-	}
+             && (ret == 0 || site->keep_going);
+         num++) {
+        if (handlers[num].guard) {
+            int newret;
+
+            newret = (*handlers[num].func)(site, session);
+            if (newret != 0) {
+                ret = newret;
+            }
+        }
     }
 
     if (fe_interrupted()) {
-	ret = SITE_INTERRUPTED;
+        ret = SITE_INTERRUPTED;
     }
     else if (ret == 0) {
-	/* Site updated successfully. */
-	ret = SITE_OK;
+        /* Site updated successfully. */
+        ret = SITE_OK;
     }
     else {
-	/* Update not totally successfull */
-	ret = SITE_ERRORS;
+        /* Update not totally successfull */
+        ret = SITE_ERRORS;
+    }
+
+    if (site->http_lock && site->driver->unlock_site != NULL) {
+        int uret = CALL(unlock_site)(session);
+
+        /* The update itself worked, but the site is left locked. */
+        if (uret != SITE_OK && ret == SITE_OK)
+            ret = uret;
     }
 
     proto_finish(site, session);

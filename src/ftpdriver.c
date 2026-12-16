@@ -194,5 +194,7 @@ const struct proto_driver ftp_driver = {
     error,
     get_server_port,
     get_server_port,
-    "FTP"
+    "FTP",
+    NULL, /* lock_site */
+    NULL  /* unlock_site */
 };
