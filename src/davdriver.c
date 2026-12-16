@@ -753,6 +753,11 @@ static int unimp_link1(void *session, const char *l)
  * does not stay forever. */
 #define LOCK_TIMEOUT (24 * 60 * 60)
 
+/* Take an exclusive, depth-infinity write lock on the collection
+ * 'root', for lock_site in the driver interface.  The lock is kept in
+ * a lock store registered with the session, which adds the lock token
+ * to the requests made while it is held, and is released by
+ * unlock_site, or destroyed with the session by finish. */
 static int lock_site(void *session, const char *root, char **token)
 {
     ne_session *sess = session;
@@ -806,8 +811,8 @@ static int unlock_site(void *session)
     if (ret != NE_OK) {
         char *err = ne_strdup(ne_get_error(sess));
 
-        ne_set_error(sess, _("Could not unlock `%s' (lock token %s): %s"),
-                     lock->uri.path, lock->token, err);
+        ne_set_error(sess, _("Could not unlock `%s': %s"),
+                     lock->uri.path, err);
         ne_free(err);
         ret = h2s(sess, ret);
         return ret == SITE_ERRORS ? SITE_FAILED : ret;

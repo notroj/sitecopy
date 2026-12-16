@@ -143,9 +143,9 @@ def test_http_lock_refused(site):
 @pytest.mark.default_config
 @pytest.mark.site_lines("http lock")
 def test_http_lock_left_by_killed_update(site):
-    # An update killed outright leaves the site locked; the message
-    # given by the next run names the lock token, so that the lock can
-    # be removed.
+    # An update killed outright leaves the site locked, and its lock
+    # file behind, recording the lock token, with which the lock can
+    # be released.
     setup_site(site, {"a.txt": "A\n"})
     (site["local"] / "a.txt").write_text("A, changed\n")
 
@@ -156,11 +156,12 @@ def test_http_lock_left_by_killed_update(site):
         first.send_signal(signal.SIGKILL)
         first.communicate(timeout=30)
     try:
+        assert server_locks() == [token]
         res = run_sitecopy(site, ["--update", "testsite"])
         assert res.returncode != 0, res.stdout + res.stderr
-        assert ("Locked by process %d; if it is no longer running, "
-                "unlock the site on the server (lock token %s)"
-                % (first.pid, token)) in res.stdout, res.stdout
+        assert "Locked by process %d" % first.pid in res.stdout, res.stdout
+        lockfile = (site["store"] / "testsite.lock").read_text()
+        assert "token %s\n" % token in lockfile, lockfile
     finally:
         unlock(token)
 

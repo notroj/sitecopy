@@ -149,29 +149,18 @@ int site_lock_storage(struct site *site)
     if (fd < 0) {
         if (errno == EEXIST) {
             char *pid = read_lock_value(site, "pid");
-            char *token = read_lock_value(site, "token");
 
-            if (pid != NULL && token != NULL) {
-                set_error(site, _("Locked by process %s; if it is no "
-                                  "longer running, unlock the site on the "
-                                  "server (lock token %s), then remove "
-                                  "`%s'."),
-                          pid, token, site->infolock);
-            }
-            else if (pid != NULL) {
+            if (pid != NULL) {
                 set_error(site, _("Locked by process %s; if it is no "
                                   "longer running, remove `%s'."),
                           pid, site->infolock);
+                ne_free(pid);
             }
             else {
                 set_error(site, _("Locked; if no other sitecopy is "
                                   "running, remove `%s'."),
                           site->infolock);
             }
-            if (pid)
-                ne_free(pid);
-            if (token)
-                ne_free(token);
             return SITE_LOCKED;
         }
 
