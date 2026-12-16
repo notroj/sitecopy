@@ -138,7 +138,7 @@ class ScriptedFTPServer:
             elif upper.startswith("STOR"):
                 self._stor(f, os.path.join(cwd, cmd[5:]))
             elif upper.startswith("MDTM"):
-                self._mdtm(f, cmd)
+                self._mdtm(f, cmd, cwd)
             elif upper.startswith("QUIT"):
                 self._reply(f, "221 goodbye")
                 break
@@ -225,15 +225,18 @@ class ScriptedFTPServer:
         self.uploads[name] = content
         self._reply(f, "226 Transfer complete")
 
-    @staticmethod
-    def _mdtm(f, cmd):
+    def _mdtm(self, f, cmd, cwd):
         # cmd is like "MDTM / 2003.doc": the filename may have a
         # leading space, and may or may not be preceded by a path.
+        # An uploaded file has a fixed modification time.
+        if os.path.join(cwd, cmd[5:]) in self.uploads:
+            self._reply(f, "213 20261216120000")
+            return
         name = cmd[4:].strip().lstrip("/")
         if name in REMOTE_FILES:
-            ScriptedFTPServer._reply(f, "213 " + REMOTE_FILES[name]["mtime"])
+            self._reply(f, "213 " + REMOTE_FILES[name]["mtime"])
         else:
-            ScriptedFTPServer._reply(f, "550 File not found")
+            self._reply(f, "550 File not found")
 
     def stop(self):
         # Shutting down the listener wakes the thread from accept().
