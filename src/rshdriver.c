@@ -286,5 +286,7 @@ const struct proto_driver rsh_driver = {
     error,
     get_dummy_port,
     get_dummy_port,
-    "rsh/rcp"
+    "rsh/rcp",
+    NULL, /* lock_site */
+    NULL  /* unlock_site */
 };

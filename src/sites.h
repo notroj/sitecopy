@@ -388,6 +388,7 @@ struct site {
     unsigned int ftp_use_cwd;
     unsigned int ftp_secure; /* FTP over TLS */
     unsigned int http_limit;
+    unsigned int http_lock; /* WebDAV lock the site during an update */
     unsigned int http_secure;
     unsigned int http_tolerant;
     char *rsh_cmd;
@@ -469,6 +470,15 @@ int site_lock_storage(struct site *site);
 
 /* Release the lock taken by site_lock_storage, if it is still held. */
 void site_unlock_storage(struct site *site);
+
+/* Record the token of the lock taken on the server for an update in
+ * the lock file held by site_lock_storage, so that a lock left behind
+ * by a run which was killed can be found.  Does nothing if the lock
+ * file is not held.  Returns:
+ *   SITE_OK      on success
+ *   SITE_FAILED  if the token could not be written, and
+ *                site->last_error describes the failure */
+int site_record_lock_token(struct site *site, const char *token);
 
 void fe_initialize(void);
 

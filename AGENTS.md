@@ -143,8 +143,9 @@ Test layout:
   another), `CONFLICTS` (options rejected together) and
   `PROTOCOL_ONLY`.  A test marked `@pytest.mark.axes("state",
   "moves")` runs once per valid combination of those axes; axes
-  marked `always`, such as `ftp` (with and without `ftp usecwd`),
-  apply to every test for their protocol.  `@pytest.mark.site_lines(
+  marked `always`, such as `ftp` (with and without `ftp usecwd`) and
+  `lock` (with and without `http lock`, for WebDAV), apply to every
+  test for their protocol.  `@pytest.mark.site_lines(
   "nodelete")` adds rcfile lines to every configuration of a test.
   Add new rcfile variations as axes or axis values here, and
   combinations sitecopy rejects to the tables (and to

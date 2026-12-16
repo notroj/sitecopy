@@ -31,6 +31,10 @@ AXES = {
         "pasv": (),
         "usecwd": ("ftp usecwd",),
     }, protocols=FTP_PROTOCOLS, always=True),
+    "lock": Axis({
+        "nolock": (),
+        "httplock": ("http lock",),
+    }, protocols={"dav"}, always=True),
     "state": Axis({
         "timesize": (),
         "checksum": ("state checksum",),

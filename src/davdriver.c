@@ -51,6 +51,7 @@
 #include <ne_auth.h>
 #include <ne_dates.h>
 #include <ne_socket.h>
+#include <ne_locks.h>
 
 #include "protocol.h"
 #include "frontend.h"
@@ -326,10 +327,18 @@ static int init(void **session, struct site *site)
     return SITE_OK;
 }
 
-static void finish(void *session) 
+/* Session private key of the lock store holding the lock taken by
+ * lock_site. */
+#define LOCKSTORE_ID "sitecopy-lockstore"
+
+static void finish(void *session)
 {
     ne_session *sess = session;
+    ne_lock_store *store = ne_get_session_private(sess, LOCKSTORE_ID);
+
     ne_session_destroy(sess);
+    if (store)
+        ne_lockstore_destroy(store);
 }
 
 static int file_move(void *session, const char *from, const char *to) 
@@ -384,6 +393,10 @@ static int put_if_unmodified(ne_session *sess, const char *uri, int fd,
     /* Add in the conditional header */
     ne_add_request_header(req, "If-Unmodified-Since", date);
     ne_free(date);
+
+    /* Use any lock taken by lock_site, as ne_put does. */
+    ne_lock_using_resource(req, uri, 0);
+    ne_lock_using_parent(req, uri);
 
     {
         struct stat st;
@@ -735,6 +748,72 @@ static int unimp_link1(void *session, const char *l)
 }
 
 
+static int lock_site(void *session, const char *root, char **token)
+{
+    ne_session *sess = session;
+    ne_lock_store *store;
+    struct ne_lock *lock;
+    int ret;
+
+    lock = ne_lock_create();
+    ne_fill_server_uri(sess, &lock->uri);
+    lock->uri.path = ne_path_escape(root);
+    lock->depth = NE_DEPTH_INFINITE;
+    lock->scope = ne_lockscope_exclusive;
+    lock->type = ne_locktype_write;
+    lock->timeout = NE_TIMEOUT_INFINITE;
+    lock->owner = ne_strdup(PACKAGE_NAME);
+
+    ret = ne_lock(sess, lock);
+    if (ret != NE_OK) {
+        char *err = ne_strdup(ne_get_error(sess));
+
+        ne_set_error(sess, _("Could not lock `%s': %s"), root, err);
+        ne_free(err);
+        ne_lock_destroy(lock);
+        ret = h2s(sess, ret);
+        return ret == SITE_ERRORS ? SITE_FAILED : ret;
+    }
+
+    /* The lock store adds the lock token to each request which
+     * changes the site. */
+    store = ne_lockstore_create();
+    ne_lockstore_register(store, sess);
+    ne_lockstore_add(store, lock);
+    ne_set_session_private(sess, LOCKSTORE_ID, store);
+
+    *token = ne_strdup(lock->token);
+
+    return SITE_OK;
+}
+
+static int unlock_site(void *session)
+{
+    ne_session *sess = session;
+    ne_lock_store *store = ne_get_session_private(sess, LOCKSTORE_ID);
+    struct ne_lock *lock = store ? ne_lockstore_first(store) : NULL;
+    int ret;
+
+    if (lock == NULL)
+        return SITE_OK;
+
+    ret = ne_unlock(sess, lock);
+    if (ret != NE_OK) {
+        char *err = ne_strdup(ne_get_error(sess));
+
+        ne_set_error(sess, _("Could not unlock `%s' (lock token %s): %s"),
+                     lock->uri.path, lock->token, err);
+        ne_free(err);
+        ret = h2s(sess, ret);
+        return ret == SITE_ERRORS ? SITE_FAILED : ret;
+    }
+
+    ne_lockstore_remove(store, lock);
+    ne_lock_destroy(lock);
+
+    return SITE_OK;
+}
+
 static const char *error(void *session) 
 {
     ne_session *sess = session;
@@ -763,5 +842,7 @@ const struct proto_driver dav_driver = {
     error,
     get_server_port,
     get_proxy_port,
-    "WebDAV"
+    "WebDAV",
+    lock_site,
+    unlock_site
 };

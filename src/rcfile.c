@@ -598,6 +598,9 @@ int rcfile_read(struct site **sites)
                 else if (strcmp(val, "limit") == 0) {
                     this_site->http_limit = true;
                 }
+                else if (strcmp(val, "lock") == 0) {
+                    this_site->http_lock = true;
+                }
                 else if (strcmp(val, "secure") == 0) {
                     this_site->http_secure = true;
                 }
