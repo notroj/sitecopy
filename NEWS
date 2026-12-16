@@ -21,6 +21,8 @@ Changes in release 0.18:
   of the directory.
 * Safe mode: an upload fails if the modification time of the file
   cannot then be retrieved (was: a warning) (Haolin Xue, Debian #761056).
+* FTP: With "ftp usecwd", every command naming a file changes to its
+  directory first, not only uploads (#40, Debian #761056).
 
 Changes in release 0.17:
 * Update to neon 0.37.1; require neon 0.29+.

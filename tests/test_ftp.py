@@ -165,3 +165,55 @@ def test_safe_mode_unverified_upload_fails(ftp_site):
     assert res.returncode == 0, res.stdout + res.stderr
     assert not any(cmd.startswith("STOR") for cmd in server.commands)
 
+
+def test_usecwd_relative_names(ftp_site):
+    # With "ftp usecwd", every command naming a file changes to its
+    # directory and gives the name relative to it, not only STOR, MKD,
+    # LIST and MDTM (#40, Debian bug #761056).  A file moved to
+    # another directory is named by its absolute path in RNTO.  For a
+    # file in the root directory, "CWD" was sent with no directory.
+    with open(ftp_site["rcfile"], "a") as fp:
+        fp.write("  ftp usecwd\n  permissions all\n"
+                 "  state checksum\n  checkmoved renames\n")
+    res = run_sitecopy(ftp_site, ["--init", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    local = ftp_site["local"]
+    for name in ("sub", "sub/dir", "other"):
+        (local / name).mkdir()
+    for name in ("a", "b", "d"):
+        (local / "sub" / (name + ".txt")).write_text(name.upper() + "\n")
+    (local / "top.txt").write_text("Top\n")
+    server = ftp_site["server"]
+    res = run_sitecopy(ftp_site, ["--update", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+
+    (local / "sub/a.txt").rename(local / "sub/c.txt")
+    (local / "sub/b.txt").rename(local / "other/b.txt")
+    (local / "sub/d.txt").unlink()
+    (local / "sub/dir").rmdir()
+    (local / "top.txt").unlink()
+    server.commands.clear()
+    res = run_sitecopy(ftp_site, ["--update", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    commands = server.commands
+    for cmd in ("RNFR a.txt", "RNTO c.txt", "RNFR b.txt",
+                "RNTO /other/b.txt", "DELE d.txt", "RMD dir"):
+        assert cmd in commands, (cmd, commands)
+        assert "CWD /sub" in commands[:commands.index(cmd)], commands
+    # A file in the root directory is in "/".
+    assert commands[commands.index("DELE top.txt") - 1] == "CWD /", commands
+
+    # SITE CHMOD, after a change of permissions only.
+    os.chmod(local / "sub/c.txt", 0o600)
+    server.commands.clear()
+    res = run_sitecopy(ftp_site, ["--update", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "SITE CHMOD 600 c.txt" in server.commands, server.commands
+
+    # RETR, in synchronizing a file deleted locally.
+    (local / "sub/c.txt").unlink()
+    server.commands.clear()
+    res = run_sitecopy(ftp_site, ["--synchronize", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "RETR c.txt" in server.commands, server.commands
+    assert (local / "sub/c.txt").read_text() == "A\n"

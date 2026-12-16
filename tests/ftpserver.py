@@ -1,9 +1,10 @@
 """A minimal scripted FTP server, run in a thread of the test process:
 just enough of the protocol for sitecopy to fetch and update a site
-(greeting, USER/PASS, PASV, EPSV and PORT, LIST and STOR over a data
-connection, CWD, MDTM and QUIT), with a canned listing, and hooks to
-make commands fail or break the control connection.  The ftp_site
-fixture of conftest.py sets up a site using it."""
+(greeting, USER/PASS, PASV, EPSV and PORT, LIST, STOR and RETR over a
+data connection, CWD, MDTM, RNFR, RNTO and QUIT), with a canned
+listing, and hooks to make commands fail or break the control
+connection.  The ftp_site fixture of conftest.py sets up a site using
+it."""
 
 import os
 import socket
@@ -55,7 +56,8 @@ class ScriptedFTPServer:
     its value as their reply.  The first command starting with each
     prefix in the dropping list gets no reply: the control connection
     is closed instead, and the prefix removed from the list.  Files
-    uploaded are recorded in the uploads dict, by absolute name.
+    uploaded are recorded in the uploads dict, by absolute name, and
+    can be renamed and downloaded again.
 
     To test timeouts: if greeting is false, the server sends no
     greeting; if stall_data is true, a transfer command gets its
@@ -89,6 +91,7 @@ class ScriptedFTPServer:
     def _session(self, conn):
         f = conn.makefile("rwb", buffering=0)
         cwd = "/"
+        rnfr = None
         # A data connection set up on an earlier control connection
         # is of no use to this one.
         self._close_data_listener()
@@ -137,8 +140,18 @@ class ScriptedFTPServer:
                 self._reply(f, "250 OK")
             elif upper.startswith("STOR"):
                 self._stor(f, os.path.join(cwd, cmd[5:]))
+            elif upper.startswith("RETR"):
+                self._retr(f, os.path.join(cwd, cmd[5:]))
             elif upper.startswith("MDTM"):
                 self._mdtm(f, cmd, cwd)
+            elif upper.startswith("RNFR"):
+                rnfr = os.path.join(cwd, cmd[5:])
+                self._reply(f, "350 Ready for RNTO")
+            elif upper.startswith("RNTO"):
+                if rnfr in self.uploads:
+                    self.uploads[os.path.join(cwd, cmd[5:])] = \
+                        self.uploads.pop(rnfr)
+                self._reply(f, "250 Rename successful")
             elif upper.startswith("QUIT"):
                 self._reply(f, "221 goodbye")
                 break
@@ -223,6 +236,17 @@ class ScriptedFTPServer:
                     break
                 content += data
         self.uploads[name] = content
+        self._reply(f, "226 Transfer complete")
+
+    def _retr(self, f, name):
+        if name not in self.uploads:
+            self._reply(f, "550 File not found")
+            return
+        data_conn = self._data_connection(f)
+        if data_conn is None:
+            return
+        with data_conn:
+            data_conn.sendall(self.uploads[name])
         self._reply(f, "226 Transfer complete")
 
     def _mdtm(self, f, cmd, cwd):
