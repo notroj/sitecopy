@@ -73,9 +73,12 @@ this style, including using `ne_free()` rather than `free()`; don't
 reformat untouched functions or whole files as part of an unrelated
 change.
 
-Every new function, including a `static` one, has a comment before it
-saying what it does, its parameters and its return value, in the style
-of the function comments in `neon/src/*.h`.
+Every new function has a comment saying what it does, its parameters
+and its return value, in the style of the function comments in
+`neon/src/*.h`.  A function declared in a header (an internal API used
+by other files) is described only there, by its declaration, not
+again before its definition in the `.c` file; a `static` function is
+described by a comment before its definition.
 
 Keep a change to what it needs: don't add new error messages, special
 cases or branches which the change doesn't require, e.g. a more
