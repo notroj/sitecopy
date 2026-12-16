@@ -130,3 +130,38 @@ def test_fetch_skips_modtime_of_excluded(ftp_site):
                for cmd in commands), commands
     assert not any(cmd.startswith("MDTM") and "2003.doc" in cmd
                    for cmd in commands), commands
+
+
+def test_safe_mode_unverified_upload_fails(ftp_site):
+    # In safe mode the modification time of a file is retrieved after
+    # it is uploaded.  If that fails, the file may not be on the
+    # server under the name uploaded to (as with a server which
+    # truncates long names, Debian bug #761056), so the update fails
+    # rather than only giving a warning, and the file is uploaded
+    # again by the next update.
+    with open(ftp_site["rcfile"], "a") as fp:
+        fp.write("  safe\n")
+    res = run_sitecopy(ftp_site, ["--init", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    (ftp_site["local"] / "a.txt").write_text("A\n")
+
+    server = ftp_site["server"]
+    server.failing["MDTM"] = "550 No such file"
+    res = run_sitecopy(ftp_site, ["--update", "testsite"])
+    assert res.returncode != 0, res.stdout + res.stderr
+    assert "could not retrieve modification time" in res.stdout, res.stdout
+    assert "550 No such file" in res.stdout, res.stdout
+    assert server.uploads == {"/a.txt": b"A\n"}
+
+    del server.failing["MDTM"]
+    server.commands.clear()
+    res = run_sitecopy(ftp_site, ["--update", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "STOR /a.txt" in server.commands, server.commands
+    assert "MDTM /a.txt" in server.commands, server.commands
+
+    server.commands.clear()
+    res = run_sitecopy(ftp_site, ["--update", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert not any(cmd.startswith("STOR") for cmd in server.commands)
+

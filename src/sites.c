@@ -307,21 +307,60 @@ static int file_chmod(struct site_file *file, struct site *site, void *session)
     return ret;
 }
 
-static void 
-file_retrieve_server(struct site_file *file, struct site *site, void *session)
+/* For a site in safe mode, retrieve the modification time on the
+ * server of FILE, which has just been uploaded.  Returns NULL if it
+ * was retrieved, or the driver has no way to retrieve it; otherwise
+ * an error message, which must be freed. */
+static char *file_retrieve_server(struct site_file *file,
+                                  struct site *site, void *session)
 {
     time_t rtime;
     char *full_remote = file_full_remote(&file->local, site);
-    if (CALL(file_get_modtime)(session, full_remote, &rtime) == SITE_OK) {
-	file->server.time = rtime;
-	file->server.exists = true;
-    } else {
-	file->server.exists = false;
-	fe_warning(_("Upload succeeded, but could not retrieve modification time.\n"
-		      "If this message persists, turn off safe mode."),
-		    full_remote, DRIVER_ERR);
+    char *err = NULL;
+    int ret;
+
+    ret = CALL(file_get_modtime)(session, full_remote, &rtime);
+    if (ret == SITE_OK) {
+        file->server.time = rtime;
+        file->server.exists = true;
+    }
+    else {
+        file->server.exists = false;
+        if (ret == SITE_UNSUPPORTED)
+            fe_warning(_("Upload succeeded, but could not retrieve "
+                         "modification time.\n"
+                         "If this message persists, turn off safe mode."),
+                       full_remote, DRIVER_ERR);
+        else
+            err = ne_concat(_("Upload succeeded, but could not retrieve "
+                              "modification time: "), DRIVER_ERR, NULL);
     }
     free(full_remote);
+    return err;
+}
+
+/* Finish the update of FILE, which has just been uploaded: for a
+ * site in safe mode, retrieve its modification time on the server,
+ * failing the update if that fails; then set its permissions and
+ * mark it as uploaded.  Returns non-zero on error. */
+static int file_upload_done(struct site_file *file, struct site *site,
+                            void *session)
+{
+    int ret;
+
+    if (site->safemode) {
+        char *err = file_retrieve_server(file, site, session);
+
+        if (err) {
+            fe_updated(file, false, err);
+            ne_free(err);
+            return 1;
+        }
+    }
+    fe_updated(file, true, NULL);
+    ret = file_chmod(file, site, session);
+    file_uploaded(file, site);
+    return ret;
 }
 
 /* Create new directories and change permissions on existing directories. */
@@ -550,10 +589,7 @@ static int update_files(struct site *site, void *session)
                     break;
                 default:
                     /* Success case */
-                    fe_updated(current, true, NULL);
-                    file_retrieve_server(current, site, session);
-                    if (file_chmod(current, site, session)) ret = 1;
-                    file_uploaded(current, site);
+                    if (file_upload_done(current, site, session)) ret = 1;
                     break;
                 }
             }
@@ -583,12 +619,8 @@ static int update_files(struct site *site, void *session)
                     }
                     else {
                         /* Successful move */
-                        fe_updated(current, true, NULL);
-                        if (site->safemode) {
-                            file_retrieve_server(current, site, session);
-                        }
-                        if (file_chmod(current, site, session)) ret = 1;
-                        file_uploaded(current, site);
+                        if (file_upload_done(current, site, session))
+                            ret = 1;
                     }
                 }
                 ne_free(temp_remote);
@@ -602,12 +634,7 @@ static int update_files(struct site *site, void *session)
                 }
                 else {
                     /* Successful upload. */
-                    fe_updated(current, true, NULL);
-                    if (site->safemode) {
-                        file_retrieve_server(current, site, session);
-                    }
-                    if (file_chmod(current, site, session)) ret = 1;
-                    file_uploaded(current, site);
+                    if (file_upload_done(current, site, session)) ret = 1;
                 }
             }
             break;
