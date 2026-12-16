@@ -73,6 +73,19 @@ this style, including using `ne_free()` rather than `free()`; don't
 reformat untouched functions or whole files as part of an unrelated
 change.
 
+Every new function, including a `static` one, has a comment before it
+saying what it does, its parameters and its return value, in the style
+of the function comments in `neon/src/*.h`.
+
+Keep a change to what it needs: don't add new error messages, special
+cases or branches which the change doesn't require, e.g. a more
+detailed variant of an existing error message for a case it already
+covers.
+
+Messages printed to the user must not include lock tokens,
+credentials or other internal identifiers; give the resource (path or
+URL) and the server's error instead.
+
 ## Using neon
 
 - sitecopy supports neon 0.29 and later (`NE_MINIMUM_VERSION(0, 29)`
