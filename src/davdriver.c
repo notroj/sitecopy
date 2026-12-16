@@ -748,6 +748,11 @@ static int unimp_link1(void *session, const char *l)
 }
 
 
+/* The timeout requested for the lock on the site, in seconds: long
+ * enough for any update, while a lock left by a run which was killed
+ * does not stay forever. */
+#define LOCK_TIMEOUT (24 * 60 * 60)
+
 static int lock_site(void *session, const char *root, char **token)
 {
     ne_session *sess = session;
@@ -761,7 +766,7 @@ static int lock_site(void *session, const char *root, char **token)
     lock->depth = NE_DEPTH_INFINITE;
     lock->scope = ne_lockscope_exclusive;
     lock->type = ne_locktype_write;
-    lock->timeout = NE_TIMEOUT_INFINITE;
+    lock->timeout = LOCK_TIMEOUT;
     lock->owner = ne_strdup(PACKAGE_NAME);
 
     ret = ne_lock(sess, lock);

@@ -30,16 +30,19 @@ def dav_request(method, path, headers={}, body=None):
     finally:
         conn.close()
 
-def server_locks(path="/dav/"):
-    """Return the tokens of the active locks on the given collection."""
+def lockdiscovery(path="/dav/"):
+    """Return the lockdiscovery property of the given collection."""
     status, body = dav_request(
         "PROPFIND", path, {"Depth": "0"},
         b'<?xml version="1.0"?><propfind xmlns="DAV:"><prop>'
         b'<lockdiscovery/></prop></propfind>')
     assert status == 207, body
-    tree = ET.fromstring(body)
+    return ET.fromstring(body)
+
+def server_locks(path="/dav/"):
+    """Return the tokens of the active locks on the given collection."""
     return [href.text.strip() for href in
-            tree.iterfind(".//{DAV:}locktoken/{DAV:}href")]
+            lockdiscovery(path).iterfind(".//{DAV:}locktoken/{DAV:}href")]
 
 def unlock(token, path="/dav/"):
     status, body = dav_request("UNLOCK", path,
@@ -85,6 +88,11 @@ def test_http_lock_held_during_update(site, tmp_path):
     try:
         token = wait_for_lock_token(site, first)
         assert server_locks() == [token]
+        # The lock was requested for 24 hours; the server gives the
+        # time remaining.
+        timeout = lockdiscovery().find(".//{DAV:}activelock/{DAV:}timeout")
+        m = re.fullmatch(r"Second-(\d+)", timeout.text.strip())
+        assert m and 86000 < int(m.group(1)) <= 86400, timeout.text
 
         # A change made without the lock token is refused.
         status, body = dav_request("PUT", "/dav/a.txt", body=b"Other\n")

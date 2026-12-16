@@ -454,7 +454,9 @@ without changing anything.  The lock token is recorded in the lock
 file of the site (see
 .BR CONCEPTS ),
 so that if sitecopy is killed during an update, the next run names
-the lock token, and the lock can be released on the server.
+the lock token, and the lock can be released on the server.  The lock
+is requested with a timeout of 24 hours, after which the server may
+release it anyway.
 
 To authenticate the user with the server, the 
 .B username
