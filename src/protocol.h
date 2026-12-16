@@ -132,6 +132,22 @@ struct proto_driver {
     int (*get_proxy_port)(struct site *site);
 
     const char *protocol_name; /* The user-visible name for this protocol */
+
+    /* Take an exclusive lock on the remote site, the collection
+     * 'root' and everything below it, so that nobody else can change
+     * the site until unlock_site is called; the requests made in the
+     * meantime use the lock.  NULL if the protocol has no locking.
+     * Returns:
+     *   SITE_OK      if the lock was taken; *token is set to the lock
+     *                token, ne_malloc-allocated
+     *   SITE_FAILED  if the lock was refused, e.g. because the site is
+     *                already locked
+     * or another SITE_* code if the request failed. */
+    int (*lock_site)(void *session, const char *root, char **token);
+
+    /* Release the lock taken by lock_site.  Returns SITE_OK, or a
+     * SITE_* error code if the lock could not be released. */
+    int (*unlock_site)(void *session);
 };
 
 #endif /* PROTO_H */

@@ -125,5 +125,7 @@ const struct proto_driver null_driver = {
     null_error,
     null_get_port,
     null_get_port,
-    "NULL"
+    "NULL",
+    NULL, /* lock_site */
+    NULL  /* unlock_site */
 };

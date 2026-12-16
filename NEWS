@@ -12,6 +12,7 @@ Changes in release 0.18:
 * New "timeout" and "connect-timeout" rcfile options give the time to
   wait, in seconds, for the server to respond and for a connection to
   be made, for FTP and WebDAV (#2, Debian #199827).
+* WebDAV: New "http lock" option locks the site during an update (#87).
 * Fix safe mode refusing to upload a file uploaded before it was enabled.
 * Fix the count of items to update shown by --list with nodelete.
 * Fix an update with lowercase after --fetch deleting the fetched files.

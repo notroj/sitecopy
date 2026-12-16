@@ -106,9 +106,11 @@ static void scprintf(struct site *site, const char *fmt, ...)
 /* The lock file holds one "key value" pair per line, e.g.
  *
  *    pid 1234
+ *    token opaquelocktoken:e71d4fae-5dec-22d6-fea5-00a0c91e6be4
  *
- * so that what is known about a lock can be extended later (a WebDAV
- * lock token, say).  Keys which are not recognized are ignored. */
+ * giving the process holding the lock and the token of any WebDAV lock
+ * it holds on the server (site_record_lock_token).  Keys which are not
+ * recognized are ignored. */
 
 /* Return the value of the given key in the lock file of the site,
  * ne_malloc-allocated, or NULL if the file has no such key. */
@@ -190,6 +192,32 @@ void site_unlock_storage(struct site *site)
     if (unlink(site->infolock))
         NE_DEBUG(DEBUG_FILES, "store: could not remove lock file `%s': %s\n",
                  site->infolock, strerror(errno));
+}
+
+int site_record_lock_token(struct site *site, const char *token)
+{
+    char *line;
+    size_t len;
+    ssize_t ret;
+    int errnum;
+
+    if (site->lock_fd == -1)
+        return SITE_OK;
+
+    line = ne_concat("token ", token, "\n", NULL);
+    len = strlen(line);
+    ret = write(site->lock_fd, line, len);
+    errnum = errno;
+    ne_free(line);
+
+    if (ret < 0 || (size_t)ret < len) {
+        set_error(site, _("Could not write lock file `%s': %s"),
+                  site->infolock,
+                  ret < 0 ? strerror(errnum) : _("short write"));
+        return SITE_FAILED;
+    }
+
+    return SITE_OK;
 }
 
 /* Opens the storage file for writing */

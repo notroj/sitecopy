@@ -333,6 +333,8 @@ A site definition is made up of a series of lines:
  [ 
 .BR http " secure ]"
  [ 
+.BR http " lock ]"
+ [ 
 .BR safe " ]"
 .br
  [ 
@@ -437,6 +439,21 @@ and the host to be performed using an secure, encrypted link.  The
 first time SSL is used to access the server, the user will be
 prompted to verify the SSL certificate, if it's not signed by
 a CA trusted in the system's CA root bundle.
+
+If the WebDAV server supports locking, the key
+.B http lock
+can be used to stop anyone else changing the site while it is being
+updated.  sitecopy then takes an exclusive WebDAV lock on the remote
+directory, covering everything below it, before making any change,
+and releases it when the update is finished.  If the lock cannot be
+taken, for example because someone else holds it, the update fails
+without changing anything.  The lock token is recorded in the lock
+file of the site (see
+.BR CONCEPTS ),
+so that if sitecopy is killed during an update, the lock left on the
+server can be released.  The lock
+is requested with a timeout of 24 hours, after which the server may
+release it anyway.
 
 To authenticate the user with the server, the 
 .B username
