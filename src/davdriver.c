@@ -373,40 +373,75 @@ static int file_upload(void *session, const char *local, const char *remote,
     return h2s(sess, ret);
 }
 
-/* conditional PUT using If-Unmodified-Since. */
+/* Conditional PUT to URI from FD: fails with NE_FAILED if the
+ * resource's modification time is no longer SINCE.  The modification
+ * time is compared here, as file_get_modtime retrieved it, rather than
+ * by sending If-Unmodified-Since alone: Apache mod_dav evaluates that
+ * header against the current time before 2.4.72, and ignores it from
+ * 2.4.72.  The PUT is then made conditional on the strong ETag seen,
+ * so that a change made in between is refused too; If-Unmodified-Since
+ * is used only when there is no strong ETag (Apache gives a weak one
+ * for a file modified within the last second). */
 static int put_if_unmodified(ne_session *sess, const char *uri, int fd,
                              time_t since)
 {
-    ne_request *req = ne_request_create(sess, "PUT", uri);
-    char *date = ne_rfc1123_date(since);
+    ne_request *req;
+    const char *value;
+    char *etag = NULL;
+    time_t modtime = -1;
+    struct stat st;
     int ret;
 
-    /* Add in the conditional header */
-    ne_add_request_header(req, "If-Unmodified-Since", date);
-    ne_free(date);
+    if (fstat(fd, &st) < 0) {
+        int errnum = errno;
 
-    {
-        struct stat st;
-
-        if (fstat(fd, &st) < 0) {
-            int errnum = errno;
-            ne_set_error(sess, _("Could not stat file: %s"), strerror(errnum));
-            ne_request_destroy(req);
-            return NE_ERROR;
-        }
-
-        ne_set_request_body_fd(req, fd, 0, st.st_size);
+        ne_set_error(sess, _("Could not stat file: %s"), strerror(errnum));
+        return NE_ERROR;
     }
 
+    req = ne_request_create(sess, "HEAD", uri);
     ret = ne_request_dispatch(req);
-
+    if (ret == NE_OK && ne_get_status(req)->klass != 2)
+        ret = NE_ERROR;
     if (ret == NE_OK) {
-        if (ne_get_status(req)->code == 412) {
+        value = ne_get_response_header(req, "Last-Modified");
+        if (value)
+            modtime = ne_httpdate_parse(value);
+        value = ne_get_response_header(req, "ETag");
+        if (value && value[0] == '"')
+            etag = ne_strdup(value);
+    }
+    ne_request_destroy(req);
+
+    if (ret != NE_OK)
+        return ret;
+
+    if (modtime != since) {
+        if (etag)
+            ne_free(etag);
+        return NE_FAILED;
+    }
+
+    req = ne_request_create(sess, "PUT", uri);
+    if (etag) {
+        ne_add_request_header(req, "If-Match", etag);
+        ne_free(etag);
+    }
+    else {
+        char *date = ne_rfc1123_date(since);
+
+        ne_add_request_header(req, "If-Unmodified-Since", date);
+        ne_free(date);
+    }
+
+    ne_set_request_body_fd(req, fd, 0, st.st_size);
+
+    ret = ne_request_dispatch(req);
+    if (ret == NE_OK) {
+        if (ne_get_status(req)->code == 412)
             ret = NE_FAILED;
-        }
-        else if (ne_get_status(req)->klass != 2) {
+        else if (ne_get_status(req)->klass != 2)
             ret = NE_ERROR;
-        }
     }
 
     ne_request_destroy(req);
@@ -414,25 +449,24 @@ static int put_if_unmodified(ne_session *sess, const char *uri, int fd,
     return ret;
 }
 
-static int 
-file_upload_cond(void *session, const char *local, const char *remote,
-		 int ascii, time_t t)
+static int file_upload_cond(void *session, const char *local,
+                            const char *remote, int ascii, time_t t)
 {
     ne_session *sess = session;
     int ret, fd = open(local, O_RDONLY | OPEN_BINARY_FLAGS);
     char *eremote;
 
     if (fd < 0) {
-	syserr(sess, _("Could not open file"), errno);
-	return SITE_ERRORS;
+        syserr(sess, _("Could not open file"), errno);
+        return SITE_ERRORS;
     }
-    
+
     eremote = ne_path_escape(remote);
     PROGRESS_UPLOAD;
     ret = h2s(sess, put_if_unmodified(sess, eremote, fd, t));
     DISABLE_PROGRESS;
-    free(eremote);
-    
+    ne_free(eremote);
+
     (void) close(fd);
 
     return ret;
