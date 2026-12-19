@@ -100,13 +100,7 @@ PROTOCOL_ONLY = {
 # (protocol, line, names of the tests affected, reason).  The affected
 # tests are marked as strict xfails for the matching configurations,
 # so that fixing the bug turns them into passing tests.
-KNOWN_BUGS = [
-    ("dav", "safe", {"test_update_cycle", "test_safe_unchanged_remote",
-                     "test_fetch"},
-     "safe mode uses If-Unmodified-Since, which Apache mod_dav evaluates "
-     "against the current time, so a conditional upload in a later second "
-     "than the last upload is refused"),
-]
+KNOWN_BUGS = []
 
 def known_bug(test_name, config):
     """Return the reason for a known bug affecting the given test in
