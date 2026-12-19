@@ -105,6 +105,34 @@ def test_remote_change(site):
         assert res.returncode == 0, res.stdout + res.stderr
         assert_trees_match(site)
 
+@pytest.mark.axes("safe")
+def test_remote_change_deleted(site):
+    # A file changed on the server by someone else since it was
+    # uploaded is not deleted in safe mode when deleted locally, and
+    # is otherwise (#57).
+    setup_site(site, {"page.txt": "Original\n", "other.txt": "Other\n"})
+    change_remote_later(site, "page.txt", "Changed on the server\n")
+    changed = remote_tree(site)["page.txt"]
+    (site["local"] / "page.txt").unlink()
+    (site["local"] / "other.txt").unlink()
+
+    res = run_sitecopy(site, ["--update", "testsite"])
+    if "safe" in site["config"]:
+        for _ in range(2):
+            assert res.returncode == 1, res.stdout + res.stderr
+            assert ("Remote file has been modified - not deleting"
+                    in res.stdout), res.stdout
+            remote = remote_tree(site)
+            assert remote["page.txt"] == changed
+            # A file unchanged on the server is still deleted.
+            assert "other.txt" not in remote
+            # The file is not marked as deleted, so a later update
+            # fails in the same way.
+            res = run_sitecopy(site, ["--update", "testsite"])
+    else:
+        assert res.returncode == 0, res.stdout + res.stderr
+        assert_trees_match(site)
+
 @pytest.mark.site_lines("safe")
 def test_safe_unchanged_remote(site):
     # A file changed only locally is uploaded in safe mode, however

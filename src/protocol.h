@@ -101,6 +101,13 @@ struct proto_driver {
 		     ne_block_reader reader, void *userdata);
 
     int (*file_delete)(void *sess, const char *filename);
+    /* Conditional file delete: delete the given file under the
+     * condition that the remote file has the given modification time.
+     * Returns:
+     *   SITE_OK      if the delete was okay
+     *   SITE_ERRORS  if the delete failed
+     *   SITE_FAILED  if the condition is not met. */
+    int (*file_delete_cond)(void *sess, const char *filename, time_t t);
     int (*file_chmod)(void *sess, const char *filename, mode_t mode);
     /* Perform the directory operations */
     int (*dir_create)(void *sess, const char *dirname);
