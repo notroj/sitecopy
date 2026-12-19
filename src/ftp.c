@@ -852,6 +852,22 @@ int ftp_delete(ftp_session *sess, const char *filename)
     return execute(sess, "DELE", filename);
 }
 
+/* Delete FILENAME if its modification time is still MTIME; returns
+ * FTP_FAILED if it is not.  FTP has no conditional delete, so a change
+ * made between the MDTM and the DELE is not detected. */
+int ftp_delete_cond(ftp_session *sess, const char *filename, time_t mtime)
+{
+    int ret = get_modtime(sess, filename);
+
+    if (ret != FTP_OK)
+        return ret;
+
+    if (sess->get_modtime != mtime)
+        return FTP_FAILED;
+
+    return ftp_delete(sess, filename);
+}
+
 int ftp_rmdir(ftp_session *sess, const char *filename)
 {
     int ret;

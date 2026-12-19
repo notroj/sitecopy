@@ -443,36 +443,51 @@ static char *temp_upload_filename(const char *filename, struct site *site)
 
     return ne_strdup(buf);
 }
+
+/* Delete the remote copies of files deleted locally.  In safe mode, a
+ * file whose modification time on the server is known is deleted only
+ * if it has not changed since, as for an upload. */
 static int update_delete_files(struct site *site, void *session)
 {
     struct site_file *current, *next;
     int ret = 0;
 
-    for (current=site->files; current!=NULL; current=next) {
+    for (current = site->files; current != NULL; current = next) {
+        char *full_remote;
+        int dret;
+
         if (fe_interrupted())
             break;
 
-	next = current->next;
-	/* Skip directories and links, and only do deleted files on
-	 * this pass */
-	if (current->diff == file_deleted &&
-	    current->type == file_file) {
-	    char *full_remote;
-	    if (!fe_can_update(current)) continue;
-	    full_remote = file_full_remote(&current->stored, site);
-	    fe_updating(current);
-	    if (CALL(file_delete)(session, full_remote) != SITE_OK) {
-		fe_updated(current, false, DRIVER_ERR);
-		ret = 1;
-	    } else {
-		/* Successful update - file was deleted */
-		fe_updated(current, true, NULL);
-		file_delete(site, current);
-	    }
-	    free(full_remote);
-	}
+        next = current->next;
+        /* Skip directories and links, and only do deleted files on
+         * this pass */
+        if (current->diff != file_deleted || current->type != file_file
+            || !fe_can_update(current))
+            continue;
+
+        full_remote = file_full_remote(&current->stored, site);
+        fe_updating(current);
+        if (site->safemode && current->server.exists)
+            dret = CALL(file_delete_cond)(session, full_remote,
+                                          current->server.time);
+        else
+            dret = CALL(file_delete)(session, full_remote);
+
+        if (dret == SITE_OK) {
+            /* Successful update - file was deleted */
+            fe_updated(current, true, NULL);
+            file_delete(site, current);
+        }
+        else {
+            fe_updated(current, false, dret == SITE_FAILED
+                       ? _("Remote file has been modified - not deleting")
+                       : DRIVER_ERR);
+            ret = 1;
+        }
+        ne_free(full_remote);
     }
-    
+
     return ret;
 }
 

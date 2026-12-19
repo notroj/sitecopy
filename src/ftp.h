@@ -102,6 +102,7 @@ int ftp_put_cond(ftp_session *sess,
 int ftp_get(ftp_session *sess, const char *localfile, const char *remotefile,
 	    int ascii);
 int ftp_delete(ftp_session *sess, const char *filename);
+int ftp_delete_cond(ftp_session *sess, const char *filename, time_t mtime);
 int ftp_rmdir(ftp_session *sess, const char *dir);
 int ftp_mkdir(ftp_session *sess, const char *dir);
 int ftp_chmod(ftp_session *sess, const char *filename, const mode_t mode);

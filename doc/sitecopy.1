@@ -529,6 +529,8 @@ on the server is retrieved, and compared with the stored value. If
 these differ, then the remote copy of the file has been altered by a
 foreign party.  A warning message is issued, and your local copy of
 the file will not be uploaded over it, to prevent losing any changes.
+Likewise, a file deleted locally is not deleted from the server if
+the remote copy has been altered since it was uploaded.
 
 Safe Mode can be used with FTP or WebDAV servers, but if Apache/mod_dav
 is used, mod_dav 0.9.11 or later is required.

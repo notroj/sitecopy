@@ -134,6 +134,12 @@ static int file_delete(void *session, const char *filename)
     return f2s(ftp_delete(sess, filename));
 }
 
+static int file_delete_cond(void *session, const char *filename, time_t t)
+{
+    ftp_session *sess = session;
+    return f2s(ftp_delete_cond(sess, filename, t));
+}
+
 static int file_chmod(void *session, const char *filename, mode_t mode)
 {
     ftp_session *sess = session;
@@ -184,6 +190,7 @@ const struct proto_driver ftp_driver = {
     file_download,
     file_read,
     file_delete,
+    file_delete_cond,
     file_chmod,
     dir_create,
     dir_remove,

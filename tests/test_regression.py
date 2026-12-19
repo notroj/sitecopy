@@ -27,6 +27,7 @@ import pytest
 
 from common import *
 from conftest import make_sitecopy_env
+from ftpserver import REMOTE_FILES
 
 pytestmark = [pytest.mark.protocol("ftp"), pytest.mark.default_config]
 
@@ -920,3 +921,33 @@ site ftp://127.0.0.1:{port}/~/foobar/
     res = run_sitecopy(ftp_site, ["--fetch", "127.0.0.1"])
     assert "LIST foobar/" in ftp_site["server"].commands, \
         res.stdout + res.stderr
+
+
+def test_safe_mode_delete_changed_remote(ftp_site):
+    # In safe mode, a file deleted locally used to be deleted on the
+    # server even if someone else had changed it there since, which
+    # safe mode refuses for an upload (#57).
+    with open(ftp_site["rcfile"], "a") as fp:
+        fp.write("  safe\n")
+    res = run_sitecopy(ftp_site, ["--fetch", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+
+    # Both files are missing locally, and index.html has changed on
+    # the server since the fetch.
+    saved = REMOTE_FILES["index.html"]["mtime"]
+    REMOTE_FILES["index.html"]["mtime"] = "20261219120000"
+    try:
+        server = ftp_site["server"]
+        for _ in range(2):
+            server.commands.clear()
+            res = run_sitecopy(ftp_site, ["--update", "testsite"])
+            assert res.returncode == 1, res.stdout + res.stderr
+            assert ("Remote file has been modified - not deleting"
+                    in res.stdout), res.stdout
+            assert "MDTM /index.html" in server.commands, server.commands
+            assert "DELE /index.html" not in server.commands, server.commands
+        # The unchanged file was deleted by the first update.
+        res = run_sitecopy(ftp_site, ["--list", "testsite"])
+        assert "2003.doc" not in res.stdout, res.stdout
+    finally:
+        REMOTE_FILES["index.html"]["mtime"] = saved

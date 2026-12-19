@@ -382,31 +382,23 @@ static int file_upload(void *session, const char *local, const char *remote,
     return h2s(sess, ret);
 }
 
-/* Conditional PUT to URI from FD: fails with NE_FAILED if the
- * resource's modification time is no longer SINCE.  The modification
- * time is compared here, as file_get_modtime retrieved it, rather than
- * by sending If-Unmodified-Since alone: Apache mod_dav evaluates that
- * header against the current time before 2.4.72, and ignores it from
- * 2.4.72.  The PUT is then made conditional on the strong ETag seen,
- * so that a change made in between is refused too; If-Unmodified-Since
- * is used only when there is no strong ETag (Apache gives a weak one
- * for a file modified within the last second). */
-static int put_if_unmodified(ne_session *sess, const char *uri, int fd,
-                             time_t since)
+/* Check that the resource at URI is unmodified since SINCE, before a
+ * conditional request: returns NE_FAILED if its modification time is
+ * no longer SINCE.  The modification time is compared here, as
+ * file_get_modtime retrieved it, rather than by sending
+ * If-Unmodified-Since alone: Apache mod_dav evaluates that header
+ * against the current time before 2.4.72, and ignores it from 2.4.72.
+ * On success, *ETAG is set to the resource's ETag, which must be
+ * freed, or NULL if it has none. */
+static int check_unmodified(ne_session *sess, const char *uri, time_t since,
+                            char **etag)
 {
     ne_request *req;
     const char *value;
-    char *etag = NULL;
     time_t modtime = -1;
-    struct stat st;
     int ret;
 
-    if (fstat(fd, &st) < 0) {
-        int errnum = errno;
-
-        ne_set_error(sess, _("Could not stat file: %s"), strerror(errnum));
-        return NE_ERROR;
-    }
+    *etag = NULL;
 
     req = ne_request_create(sess, "HEAD", uri);
     ret = ne_request_dispatch(req);
@@ -417,39 +409,50 @@ static int put_if_unmodified(ne_session *sess, const char *uri, int fd,
         if (value)
             modtime = ne_httpdate_parse(value);
         value = ne_get_response_header(req, "ETag");
-        if (value && value[0] == '"')
-            etag = ne_strdup(value);
+        if (value)
+            *etag = ne_strdup(value);
     }
     ne_request_destroy(req);
 
-    if (ret != NE_OK)
-        return ret;
-
-    if (modtime != since) {
-        if (etag)
-            ne_free(etag);
-        return NE_FAILED;
+    if (ret == NE_OK && modtime != since)
+        ret = NE_FAILED;
+    if (ret != NE_OK && *etag) {
+        ne_free(*etag);
+        *etag = NULL;
     }
 
-    req = ne_request_create(sess, "PUT", uri);
-    if (etag) {
-        ne_add_request_header(req, "If-Match", etag);
-        ne_free(etag);
-    }
-    else {
+    return ret;
+}
+
+/* Make REQ conditional on the resource being unchanged since
+ * check_unmodified saw it, so that a change made in between is refused
+ * too: on its ETag ETAG if that is strong, or if there is no ETag, on
+ * its modification time SINCE.  A weak ETag (Apache gives one for a
+ * file modified within the last second) can't be used with If-Match,
+ * and a server giving ETags may be Apache, which mishandles
+ * If-Unmodified-Since, so then the request is unconditional, relying
+ * on the check alone.  Frees ETAG. */
+static void add_unmodified_header(ne_request *req, char *etag, time_t since)
+{
+    if (etag == NULL) {
         char *date = ne_rfc1123_date(since);
 
         ne_add_request_header(req, "If-Unmodified-Since", date);
         ne_free(date);
     }
+    else {
+        if (etag[0] == '"')
+            ne_add_request_header(req, "If-Match", etag);
+        ne_free(etag);
+    }
+}
 
-    /* Use any lock taken by lock_site, as ne_put does. */
-    ne_lock_using_resource(req, uri, 0);
-    ne_lock_using_parent(req, uri);
+/* Dispatch the conditional request REQ, then destroy it.  Returns
+ * NE_FAILED if the condition failed. */
+static int dispatch_conditional(ne_request *req)
+{
+    int ret = ne_request_dispatch(req);
 
-    ne_set_request_body_fd(req, fd, 0, st.st_size);
-
-    ret = ne_request_dispatch(req);
     if (ret == NE_OK) {
         if (ne_get_status(req)->code == 412)
             ret = NE_FAILED;
@@ -460,6 +463,59 @@ static int put_if_unmodified(ne_session *sess, const char *uri, int fd,
     ne_request_destroy(req);
 
     return ret;
+}
+
+/* Conditional PUT to URI from FD: fails with NE_FAILED if the
+ * resource's modification time is no longer SINCE. */
+static int put_if_unmodified(ne_session *sess, const char *uri, int fd,
+                             time_t since)
+{
+    ne_request *req;
+    char *etag;
+    struct stat st;
+    int ret;
+
+    if (fstat(fd, &st) < 0) {
+        int errnum = errno;
+
+        ne_set_error(sess, _("Could not stat file: %s"), strerror(errnum));
+        return NE_ERROR;
+    }
+
+    ret = check_unmodified(sess, uri, since, &etag);
+    if (ret != NE_OK)
+        return ret;
+
+    req = ne_request_create(sess, "PUT", uri);
+    add_unmodified_header(req, etag, since);
+    /* Use any lock taken by lock_site, as ne_put does. */
+    ne_lock_using_resource(req, uri, 0);
+    ne_lock_using_parent(req, uri);
+    ne_set_request_body_fd(req, fd, 0, st.st_size);
+
+    return dispatch_conditional(req);
+}
+
+/* Conditional DELETE of URI: fails with NE_FAILED if the resource's
+ * modification time is no longer SINCE. */
+static int delete_if_unmodified(ne_session *sess, const char *uri,
+                                time_t since)
+{
+    ne_request *req;
+    char *etag;
+    int ret;
+
+    ret = check_unmodified(sess, uri, since, &etag);
+    if (ret != NE_OK)
+        return ret;
+
+    req = ne_request_create(sess, "DELETE", uri);
+    add_unmodified_header(req, etag, since);
+    /* Use any lock taken by lock_site, as ne_delete does. */
+    ne_lock_using_resource(req, uri, NE_DEPTH_INFINITE);
+    ne_lock_using_parent(req, uri);
+
+    return dispatch_conditional(req);
 }
 
 static int file_upload_cond(void *session, const char *local,
@@ -561,6 +617,16 @@ static int file_delete(void *session, const char *remote)
 
     free(eremote);
     return h2s(sess, ret);
+}
+
+static int file_delete_cond(void *session, const char *remote, time_t t)
+{
+    ne_session *sess = session;
+    char *eremote = ne_path_escape(remote);
+    int ret = h2s(sess, delete_if_unmodified(sess, eremote, t));
+
+    ne_free(eremote);
+    return ret;
 }
 
 static int file_chmod(void *session, const char *remote, mode_t mode) 
@@ -876,6 +942,7 @@ const struct proto_driver dav_driver = {
     file_download,
     file_read,
     file_delete,
+    file_delete_cond,
     file_chmod,
     dir_create,
     dir_remove,
