@@ -25,6 +25,7 @@ Changes in release 0.18:
 * FTP: With "ftp usecwd", every command naming a file changes to its
   directory first, not only uploads (#40, Debian #761056).
 * WebDAV: Fix safe mode with Apache httpd, using ETags to detect changes.
+* Safe mode: don't delete a file which was changed on the server (#57).
 
 Changes in release 0.17:
 * Update to neon 0.37.1; require neon 0.29+.

@@ -287,6 +287,11 @@ static int file_upload_cond(void *session,
     return SITE_UNSUPPORTED;
 }
 
+static int file_delete_cond(void *sess, const char *filename, time_t t)
+{
+    return SITE_UNSUPPORTED;
+}
+
 static int file_get_modtime(void *sess, const char *remote, time_t *modtime)
 {
     return SITE_UNSUPPORTED;
@@ -416,6 +421,7 @@ const struct proto_driver sftp_driver = {
     file_download,
     file_read,
     file_delete,
+    file_delete_cond,
     file_chmod,
     dir_create,
     dir_remove,

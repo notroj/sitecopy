@@ -47,6 +47,11 @@ static int null_upload_cond(void *session, const char *local,
     return SITE_OK;
 }
 
+static int null_delete_cond(void *session, const char *filename, time_t t)
+{
+    return SITE_OK;
+}
+
 static int null_get_modtime(void *session, const char *remote, time_t *modtime)
 {
     time(modtime);
@@ -115,6 +120,7 @@ const struct proto_driver null_driver = {
     null_updownload,
     null_read,
     null_onearg,
+    null_delete_cond,
     null_chmod,
     null_onearg,
     null_onearg,
