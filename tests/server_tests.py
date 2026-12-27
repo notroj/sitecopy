@@ -78,6 +78,42 @@ def test_move_out_of_removed_dir(site):
     (local / "old").rmdir()
     move_and_check(site, "old/c.txt", "c.txt", moves_detected(site))
 
+# -- Deleting directories -------------------------------------------------
+
+@pytest.mark.axes("delete")
+def test_delete_directory_not_empty(site):
+    # A directory deleted locally is not deleted from the server while
+    # it has files there which sitecopy doesn't know about.  A DELETE
+    # of a WebDAV collection used to remove those too (#48).
+    setup_site(site, {"index.html": "Home\n", "dir/a.txt": "A\n",
+                      "dir/sub dir/b.txt": "B\n", "other/c.txt": "C\n"})
+    create_remote(site, "dir/sub dir/theirs.txt", "Theirs\n")
+    shutil.rmtree(site["local"] / "dir")
+    shutil.rmtree(site["local"] / "other")
+
+    if "nodelete" in site["config"]:
+        site["expected"]["dir/sub dir/theirs.txt"] = md5(b"Theirs\n")
+        update_and_check(site)
+        return
+
+    for _ in range(2):
+        res = run_sitecopy(site, ["--update", "testsite"])
+        assert res.returncode == 1, res.stdout + res.stderr
+        # The files sitecopy uploaded, and the directory with nothing
+        # else in it, are deleted.
+        assert remote_tree(site) == {
+            "index.html": md5(b"Home\n"),
+            "dir/": None,
+            "dir/sub dir/": None,
+            "dir/sub dir/theirs.txt": md5(b"Theirs\n"),
+        }
+        # The directories are not marked as deleted, so a later update
+        # tries again.
+
+    # Once the directory is empty, it is deleted.
+    server_exec(site, "rm '%s/dir/sub dir/theirs.txt'" % site["root"])
+    update_and_check(site)
+
 # -- Safe mode ------------------------------------------------------------
 
 @pytest.mark.axes("safe")

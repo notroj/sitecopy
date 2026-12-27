@@ -951,3 +951,104 @@ def test_safe_mode_delete_changed_remote(ftp_site):
         assert "2003.doc" not in res.stdout, res.stdout
     finally:
         REMOTE_FILES["index.html"]["mtime"] = saved
+
+# -- Deleting WebDAV collections ------------------------------------------
+
+class CollectionHandler(http.server.BaseHTTPRequestHandler):
+    """Accept every request, recording the method and path of each, and
+    answer PROPFIND with the server's `propfind', a status and body."""
+
+    def log_message(self, *args):
+        pass
+
+    def _reply(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length:
+            self.rfile.read(length)
+        self.server.requests.append((self.command, self.path))
+        status, body = 200, b""
+        if self.command in ("PUT", "MKCOL"):
+            status = 201
+        elif self.command == "PROPFIND":
+            status, body = self.server.propfind
+        self.send_response(status)
+        self.send_header("DAV", "1")
+        if body:
+            self.send_header("Content-Type", "application/xml")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_OPTIONS = do_PUT = do_MKCOL = do_DELETE = do_PROPFIND = _reply
+
+def multistatus(*responses):
+    """Return a 207 response to PROPFIND, listing the given hrefs, each
+    with a resourcetype property, or with only an error if given as
+    (href, status)."""
+    body = '<?xml version="1.0"?><D:multistatus xmlns:D="DAV:">'
+    for resp in responses:
+        if isinstance(resp, tuple):
+            body += ("<D:response><D:href>%s</D:href><D:status>HTTP/1.1 %s"
+                     "</D:status></D:response>" % resp)
+        else:
+            body += ("<D:response><D:href>%s</D:href><D:propstat><D:prop>"
+                     "<D:resourcetype/></D:prop><D:status>HTTP/1.1 200 OK"
+                     "</D:status></D:propstat></D:response>" % resp)
+    return 207, (body + "</D:multistatus>").encode()
+
+NOT_EMPTY = "Directory is not empty on the server"
+
+@pytest.mark.parametrize("propfind, error", [
+    pytest.param(multistatus("/site/a%20dir/"), None, id="empty"),
+    # The server may escape the path differently, or leave out the
+    # trailing slash.
+    pytest.param(multistatus("/site/%61%20dir"), None, id="empty-escaped"),
+    pytest.param(multistatus("/site/a%20dir/", "/site/a%20dir/x.txt"),
+                 NOT_EMPTY, id="member"),
+    pytest.param(multistatus("/site/a%20dir/",
+                             ("/site/a%20dir/x.txt", "403 Forbidden")),
+                 NOT_EMPTY, id="forbidden-member"),
+    pytest.param(multistatus(), "Could not check that the directory is empty",
+                 id="nothing-listed"),
+    pytest.param((200, b""), "Could not check that the directory is empty",
+                 id="not-multistatus"),
+    pytest.param((403, b""), "403 Forbidden", id="forbidden"),
+])
+def test_dav_delete_directory_checks_empty(tmp_path, propfind, error):
+    # DELETE on a WebDAV collection removes everything below it, so
+    # deleting a directory removed any files on the server which
+    # sitecopy didn't know about (#48).  It must only be sent if the
+    # server lists the collection, and nothing in it.
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+                                             CollectionHandler)
+    server.requests = []
+    server.propfind = propfind
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        senv = make_sitecopy_env(tmp_path, f"""\
+  port {server.server_port}
+  remote /site/
+  protocol webdav
+""")
+        senv["rcfile"].write_text(senv["rcfile"].read_text().replace(
+            "server localhost", "server 127.0.0.1"))
+        res = run_sitecopy(senv, ["--initialize", "testsite"])
+        assert res.returncode == 0, res.stdout + res.stderr
+        (senv["local"] / "a dir").mkdir()
+        assert_update_success(senv)
+
+        (senv["local"] / "a dir").rmdir()
+        server.requests.clear()
+        res = run_sitecopy(senv, ["--update", "testsite"])
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    if error is None:
+        assert res.returncode == 0, res.stdout + res.stderr
+        assert ("DELETE", "/site/a%20dir/") in server.requests
+        assert_no_update(senv)
+    else:
+        assert res.returncode == 1, res.stdout + res.stderr
+        assert error in res.stdout, res.stdout
+        assert "DELETE" not in [method for method, _ in server.requests]
