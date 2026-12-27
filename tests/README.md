@@ -93,6 +93,7 @@ output of passing tests too.
 | `test_dav.py` | `sitecopy-test-httpd` (Apache mod_dav) | 8080 |
 | `test_vsftpd.py` | `sitecopy-test-vsftpd` | 2121, passive 21100-21109 |
 | `test_regression.py` | `sitecopy-test-vsftpd`; the scripted FTP server for tests using the `ftp_site` fixture | 2121, passive 21100-21109; a free port in 22070-22079 |
+| `test_memory.py` | scripted FTP server in the test process; `sitecopy-test-httpd` | a free port in 22070-22079; 8080 |
 | `test_vsftpd_ssl.py` | `sitecopy-test-vsftpd` with TLS required (and also the plain FTP server) | 2122, passive 21110-21119 |
 | `test_pureftpd.py` | `sitecopy-test-pure-ftpd` | 2123, passive 21200-21209 |
 | `test_pureftpd_ssl.py` | `sitecopy-test-pure-ftpd` with TLS required (and also the plain pure-ftpd server) | 2124, passive 21210-21219 |
@@ -115,6 +116,10 @@ removes them:
     podman ps --filter ancestor=sitecopy-test-vsftpd --filter ancestor=sitecopy-test-httpd \
               --filter ancestor=sitecopy-test-pure-ftpd
     podman kill <container ID>...
+
+The tests of memory use in `test_memory.py` run sitecopy under
+valgrind, and are skipped if it isn't installed.  `-rP` shows the
+growth measured for each kind of operation.
 
 The FTPS tests are skipped if sitecopy was built without FTP over TLS
 support, i.e. if `./sitecopy --version` doesn't list "FTPS".  The FTP

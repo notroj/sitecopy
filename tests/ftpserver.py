@@ -85,6 +85,9 @@ class ScriptedFTPServer:
                 conn, _ = self.listener.accept()
             except OSError:
                 return
+            # Otherwise the second of two replies in a row waits for
+            # the client's delayed acknowledgement of the first.
+            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             with conn:
                 self._session(conn)
 
