@@ -168,6 +168,30 @@ jobs:
         path: /tmp/sitecopy-tests.log
         if-no-files-found: ignore
 
+  # Checks that the memory used by an update doesn't grow with the
+  # number of operations it makes.  The tests need valgrind, which
+  # isn't installed for the other jobs, so they are skipped there.
+  memory:
+    name: memory use
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        submodules: true
+    - run: sudo apt-get update
+    - run: sudo apt-get -y install autopoint gettext python3-pytest valgrind
+    - run: ./autogen.sh
+    - run: ./configure --with-included-neon --with-ssl=openssl
+    - run: make
+    - run: make tests/httpd-container-stamp
+    - run: pytest-3 -v -rP tests/test_memory.py
+    - if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: test-log-${{ github.job }}-${{ strategy.job-index }}
+        path: /tmp/sitecopy-tests.log
+        if-no-files-found: ignore
+
   # A build against the current master branch of neon, rather than the
   # commit the neon submodule refers to, to find incompatibilities
   # with neon changes before the submodule is updated to include them.

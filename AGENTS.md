@@ -213,6 +213,12 @@ Test layout:
 - `test_ftp.py` — FTP against a scripted in-process FTP server
   (`ScriptedFTPServer` in `tests/ftpserver.py`), using the `ftp_site`
   fixture of `conftest.py`, which regression tests can use too.
+- `test_memory.py` — checks, using valgrind's DHAT tool, that the
+  memory used by an update doesn't grow with the number of operations
+  it makes, for each kind of operation, over FTP (the scripted server)
+  and WebDAV.  Skipped if valgrind isn't installed; CI runs it in the
+  `memory` job.  A new kind of operation is added to
+  `OPERATION_KINDS`.
 - `test_rsh.py` — the rsh driver, using a wrapper script in place of
   rsh which prints a canned directory listing.
 - `test_false_success.py` — SFTP failure handling, using a wrapper
