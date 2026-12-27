@@ -457,6 +457,9 @@ int rcfile_read(struct site **sites)
             else if (strcmp(key, "password") == 0) {
                 this_site->server.password = ne_strdup(val);
             }
+            else if (strcmp(key, "password-command") == 0) {
+                this_site->server.password_command = ne_strdup(val);
+            }
             else if (strcmp(key, "url") == 0) {
                 this_site->url = ne_strdup(val);
             }
@@ -749,7 +752,8 @@ int rcfile_verify(struct site *any_site)
         return SITE_NOSERVER;
     }
 
-    if (any_site->server.username != NULL && any_site->server.password == NULL) {
+    if (any_site->server.username != NULL && any_site->server.password == NULL
+        && any_site->server.password_command == NULL) {
         if (havenetrc) {
             const char *pass;
             NE_DEBUG(DEBUG_RCFILE, "Checking netrc for password for %s@%s...",

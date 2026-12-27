@@ -7,6 +7,7 @@ Tests for bugs which are not fixed yet are strict xfails: fixing the
 bug turns the test into a pass, which then must be recorded by
 removing the xfail marker."""
 
+import base64
 import fcntl
 import http.server
 import locale
@@ -547,6 +548,39 @@ def test_auth_prompt_gives_up(unauthorized_dav):
     assert output.count("Username:") == 3, output
     auths = [a for a in unauthorized_dav["server"].auths if a]
     assert len(auths) == 3, unauthorized_dav["server"].auths
+
+def test_password_command_rejected(unauthorized_dav, tmp_path):
+    # A password from password-command which the server rejects is not
+    # tried again, and only the missing username is prompted for (#8).
+    log = tmp_path / "runs"
+    with open(unauthorized_dav["rcfile"], "a") as fp:
+        fp.write(f'  password-command "echo run >> {log}; echo secret"\n')
+    res = run_sitecopy(unauthorized_dav, ["--init", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    status, output = run_prompting(unauthorized_dav,
+                                   ["--fetch", "testsite"], "user\n" * 10)
+    assert status != 0, output
+    assert output.count("Username:") == 1, output
+    assert "Password:" not in output, output
+    assert log.read_text() == "run\n"
+    auths = [a for a in unauthorized_dav["server"].auths if a]
+    assert auths == ["Basic " + base64.b64encode(b"user:secret").decode()]
+
+def test_password_command_dav_username(unauthorized_dav):
+    # A username given in the rcfile without a password was ignored
+    # for WebDAV, and prompted for; with password-command, nothing is
+    # prompted for (#8).
+    with open(unauthorized_dav["rcfile"], "a") as fp:
+        fp.write('  username user\n  password-command "echo secret"\n')
+    res = run_sitecopy(unauthorized_dav, ["--init", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    status, output = run_prompting(unauthorized_dav,
+                                   ["--fetch", "testsite"], "other\n")
+    assert status != 0, output
+    assert "Authentication required" not in output, output
+    assert "Username:" not in output, output
+    auths = [a for a in unauthorized_dav["server"].auths if a]
+    assert auths == ["Basic " + base64.b64encode(b"user:secret").decode()]
 
 def test_auth_prompt_eof(unauthorized_dav):
     # End of input at the password prompt gave an empty password,

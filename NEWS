@@ -28,6 +28,8 @@ Changes in release 0.18:
 * WebDAV: Fix safe mode with Apache httpd, using ETags to detect changes.
 * Safe mode: don't delete a file which was changed on the server (#57).
 * WebDAV: don't delete a directory which is not empty on the server (#48).
+* New "password-command" rcfile option runs a command to get the password (#8).
+* WebDAV: Fix a username given without a password being ignored.
 
 Changes in release 0.17:
 * Update to neon 0.37.1; require neon 0.29+.

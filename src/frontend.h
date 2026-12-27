@@ -88,9 +88,12 @@ typedef enum {
 /* Enter username/password; username and password are fixed-size
  * buffers of size FE_LBUFSIZ. The username field may be pre-filled
  * by the username from the rcfile; otherwise username[0] == '\0'.
- * Contents of password are undefined. */
-int fe_login(fe_login_context ctx, const char *realm, const char *hostname,
-	     char *username, char *password);
+ * Contents of password are undefined.  'host' is the server or proxy
+ * to log in to.  If its password_command is not NULL, the password is
+ * the first line of output of that shell command, and the user is only
+ * prompted for a missing username. */
+int fe_login(fe_login_context ctx, const char *realm,
+             const struct site_host *host, char *username, char *password);
 
 /* Return zero if the given server certificate 'cert', which had a
  * failures mask of 'failures' (NE_SSL_*), should be accepted. */
