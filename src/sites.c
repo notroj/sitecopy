@@ -339,408 +339,295 @@ static char *file_retrieve_server(struct site_file *file,
     return err;
 }
 
-/* Finish the update of FILE, which has just been uploaded: for a
- * site in safe mode, retrieve its modification time on the server,
+/* Finish OP, which has just uploaded a file: for a site in safe
+ * mode, retrieve the modification time of the file on the server,
  * failing the update if that fails; then set its permissions and
  * mark it as uploaded.  Returns non-zero on error. */
-static int file_upload_done(struct site_file *file, struct site *site,
+static int file_upload_done(struct site_op *op, struct site *site,
                             void *session)
 {
+    struct site_file *file = op->file;
     int ret;
 
     if (site->safemode) {
         char *err = file_retrieve_server(file, site, session);
 
         if (err) {
-            fe_updated(file, false, err);
+            fe_updated(op, false, err);
             ne_free(err);
             return 1;
         }
     }
-    fe_updated(file, true, NULL);
+    fe_updated(op, true, NULL);
     ret = file_chmod(file, site, session);
     file_uploaded(file, site);
     return ret;
 }
 
-/* Create new directories and change permissions on existing directories. */
-static int update_create_directories(struct site *site, void *session)
+/* Returns the name on the server of the file named NAME, relative to
+ * the root of SITE; ne_malloc-allocated. */
+static char *op_full_remote(struct site *site, const char *name)
 {
-    struct site_file *current;
-    int ret = 0;
+    struct file_state state = {0};
 
-    for_each_file(current, site) {
-        if (fe_interrupted())
-            break;
-
-        char *full_remote;
-        int oret = SITE_OK;
-
-        /* New or changed directories only. */
-        if (current->type != file_dir
-            || (current->diff != file_new && current->diff != file_changed)
-            || !fe_can_update(current))
-            continue;
-
-        full_remote = file_full_remote(&current->local, site);
-
-        if (current->diff == file_new) {
-            fe_updating(current);
-            oret = CALL(dir_create)(session, full_remote);
-            fe_updated(current, oret == SITE_OK,
-                       oret == SITE_OK ? NULL : DRIVER_ERR);
-            if (oret == SITE_OK && site->dirperms) {
-                /* Record the directory as created, with its
-                 * permissions not yet set, so that if setting them
-                 * fails, the next update retries only that. */
-                file_uploaded(current, site);
-                current->stored.mode = 0;
-                file_set_diff(current, site);
-            }
-        }
-
-        if (site->dirperms && oret == SITE_OK) {
-            fe_setting_perms(current);
-            oret = CALL(file_chmod)(session, full_remote, current->local.mode);
-            fe_set_perms(current, oret == SITE_OK,
-                         oret == SITE_OK ? NULL : DRIVER_ERR);
-        }
-
-        if (oret == SITE_OK)
-            file_uploaded(current, site);
-        else
-            ret = 1;
-
-        ne_free(full_remote);
-    }
-
-    return ret;
+    state.filename = (char *)name;
+    return file_full_remote(&state, site);
 }
 
-/* Returns the filename to use for tempupload mode, ne_malloc-allocated:
- * FILENAME with a ".in." prefix inserted after any directories, and a
- * random suffix, so that it isn't the name of another file on the
- * server; or NULL if the filename is too long.  (pass the site since
- * we may have different tempupload modes in the future.) */
-static char *temp_upload_filename(const char *filename, struct site *site)
+/* Carry out OP, which creates a directory, then sets its permissions
+ * if the site maintains them.  Returns non-zero on error. */
+static int update_mkdir(struct site *site, void *session, struct site_op *op)
 {
-    static int seeded = 0;
-    const char *base = strrchr(filename, '/');
-    char buf[PATH_MAX];
+    struct site_file *file = op->file;
+    char *full_remote = op_full_remote(site, op->name);
+    int ret;
 
-    if (!seeded) {
-        srandom(time(NULL) ^ getpid());
-        seeded = 1;
+    fe_updating(op);
+    ret = CALL(dir_create)(session, full_remote);
+    fe_updated(op, ret == SITE_OK, ret == SITE_OK ? NULL : DRIVER_ERR);
+
+    if (ret == SITE_OK && site->dirperms) {
+        /* Record the directory as created, with its permissions not
+         * yet set, so that if setting them fails, the next update
+         * retries only that. */
+        file_uploaded(file, site);
+        file->stored.mode = 0;
+        file_set_diff(file, site);
+
+        fe_setting_perms(file);
+        ret = CALL(file_chmod)(session, full_remote, file->local.mode);
+        fe_set_perms(file, ret == SITE_OK, ret == SITE_OK ? NULL : DRIVER_ERR);
     }
 
-    base = base ? base + 1 : filename;
-    if (ne_snprintf(buf, sizeof buf, "%.*s.in.%s.%08lx",
-                    (int)(base - filename), filename, base,
-                    (unsigned long)random()) >= sizeof buf - 1) {
-        /* Truncated. */
-        return NULL;
-    }
+    if (ret == SITE_OK)
+        file_uploaded(file, site);
 
-    return ne_strdup(buf);
+    ne_free(full_remote);
+    return ret != SITE_OK;
 }
 
-/* Delete the remote copies of files deleted locally.  In safe mode, a
- * file whose modification time on the server is known is deleted only
- * if it has not changed since, as for an upload. */
-static int update_delete_files(struct site *site, void *session)
+/* Carry out OP, which sets the permissions of a file or directory.
+ * Returns non-zero on error. */
+static int update_chmod(struct site *site, void *session, struct site_op *op)
 {
-    struct site_file *current, *next;
-    int ret = 0;
+    struct site_file *file = op->file;
+    char *full_remote;
+    int ret;
 
-    for (current = site->files; current != NULL; current = next) {
-        char *full_remote;
-        int dret;
+    if (file->type != file_dir)
+        return file_chmod(file, site, session);
 
-        if (fe_interrupted())
-            break;
+    full_remote = op_full_remote(site, op->name);
+    fe_setting_perms(file);
+    ret = CALL(file_chmod)(session, full_remote, file->local.mode);
+    fe_set_perms(file, ret == SITE_OK, ret == SITE_OK ? NULL : DRIVER_ERR);
+    if (ret == SITE_OK)
+        file_uploaded(file, site);
 
-        next = current->next;
-        /* Skip directories and links, and only do deleted files on
-         * this pass */
-        if (current->diff != file_deleted || current->type != file_file
-            || !fe_can_update(current))
-            continue;
+    ne_free(full_remote);
+    return ret != SITE_OK;
+}
 
-        full_remote = file_full_remote(&current->stored, site);
-        fe_updating(current);
-        if (site->safemode && current->server.exists)
-            dret = CALL(file_delete_cond)(session, full_remote,
-                                          current->server.time);
-        else
-            dret = CALL(file_delete)(session, full_remote);
+/* Carry out OP, which deletes a file: one deleted locally, or one
+ * which is uploaded again by a later operation.  In safe mode, a file
+ * deleted locally whose modification time on the server is known is
+ * deleted only if it has not changed since, as for an upload.
+ * Returns non-zero on error. */
+static int update_delete(struct site *site, void *session, struct site_op *op)
+{
+    struct site_file *file = op->file;
+    char *full_remote = op_full_remote(site, op->name);
+    int ret;
 
-        if (dret == SITE_OK) {
-            /* Successful update - file was deleted */
-            fe_updated(current, true, NULL);
-            file_delete(site, current);
+    fe_updating(op);
+    if (file->diff == file_deleted && site->safemode && file->server.exists)
+        ret = CALL(file_delete_cond)(session, full_remote, file->server.time);
+    else
+        ret = CALL(file_delete)(session, full_remote);
+
+    if (ret != SITE_OK) {
+        fe_updated(op, false, ret == SITE_FAILED
+                   ? _("Remote file has been modified - not deleting")
+                   : DRIVER_ERR);
+    }
+    else {
+        fe_updated(op, true, NULL);
+        if (file->diff == file_deleted) {
+            file_delete(site, file);
+            op->file = NULL;
         }
         else {
-            fe_updated(current, false, dret == SITE_FAILED
-                       ? _("Remote file has been modified - not deleting")
-                       : DRIVER_ERR);
-            ret = 1;
+            /* The file is no longer on the server: if the upload
+             * fails, the next update must upload it as a new file,
+             * rather than delete it again. */
+            file->stored.exists = false;
+            file_set_diff(file, site);
         }
-        ne_free(full_remote);
     }
 
+    ne_free(full_remote);
+    return ret != SITE_OK;
+}
+
+/* Carry out OP, which removes a directory.  Returns non-zero on
+ * error. */
+static int update_rmdir(struct site *site, void *session, struct site_op *op)
+{
+    char *full_remote = op_full_remote(site, op->name);
+    int ret;
+
+    fe_updating(op);
+    ret = CALL(dir_remove)(session, full_remote);
+    fe_updated(op, ret == SITE_OK, ret == SITE_OK ? NULL : DRIVER_ERR);
+    if (ret == SITE_OK) {
+        file_delete(site, op->file);
+        op->file = NULL;
+    }
+
+    ne_free(full_remote);
+    return ret != SITE_OK;
+}
+
+/* Carry out OP, which moves a file.  Returns non-zero on error. */
+static int update_move(struct site *site, void *session, struct site_op *op)
+{
+    struct site_file *file = op->file;
+    char *from = op_full_remote(site, op->from);
+    char *to = op_full_remote(site, op->name);
+    int ret = SITE_OK;
+
+    fe_updating(op);
+    /* Names which differ only in case can be one name on the server. */
+    if (strcmp(from, to) != 0)
+        ret = CALL(file_move)(session, from, to);
+    fe_updated(op, ret == SITE_OK, ret == SITE_OK ? NULL : DRIVER_ERR);
+
+    if (ret == SITE_OK && strcmp(op->name, file->local.filename) == 0) {
+        file_uploaded(file, site);
+    }
+    else if (ret == SITE_OK) {
+        /* The file now has a temporary name on the server: record
+         * that, in case the move from there is never made. */
+        ne_free(file->stored.filename);
+        file->stored.filename = ne_strdup(op->name);
+    }
+
+    ne_free(from);
+    ne_free(to);
+    return ret != SITE_OK;
+}
+
+/* Carry out OP, which uploads a new or changed file.  Returns
+ * non-zero on error. */
+static int update_transfer(struct site *site, void *session,
+                           struct site_op *op)
+{
+    struct site_file *file = op->file;
+    char *full_local = file_full_local(&file->local, site);
+    char *full_remote = op_full_remote(site, op->name);
+    const char *err = NULL;
+    int ret = 0;
+
+    fe_updating(op);
+    if (site->safemode && file->server.exists) {
+        /* Only for a file whose modification time on the server is
+         * known. */
+        switch (CALL(file_upload_cond)(session, full_local, full_remote,
+                                       file->local.ascii,
+                                       file->server.time)) {
+        case SITE_ERRORS:
+            err = DRIVER_ERR;
+            break;
+        case SITE_FAILED:
+            err = _("Remote file has been modified - "
+                    "not overwriting with local changes");
+            break;
+        default:
+            break;
+        }
+    }
+    else if (site->tempupload) {
+        /* Upload to a temporary file, then move it into place. */
+        char *temp_remote = file_temp_name(full_remote);
+
+        /* If the move fails, the temporary file is left in place: if
+         * something is broken, deleting it might make it worse. */
+        if (temp_remote == NULL)
+            err = _("Filename too long for a temporary upload");
+        else if (CALL(file_upload)(session, full_local, temp_remote,
+                                   file->local.ascii) != SITE_OK
+                 || CALL(file_move)(session, temp_remote,
+                                    full_remote) != SITE_OK)
+            err = DRIVER_ERR;
+
+        if (temp_remote)
+            ne_free(temp_remote);
+    }
+    else if (CALL(file_upload)(session, full_local, full_remote,
+                               file->local.ascii) != SITE_OK) {
+        err = DRIVER_ERR;
+    }
+
+    if (err) {
+        fe_updated(op, false, err);
+        ret = 1;
+    }
+    else {
+        ret = file_upload_done(op, site, session);
+    }
+
+    ne_free(full_remote);
+    ne_free(full_local);
     return ret;
 }
 
-static int update_move_files(struct site *site, void *session)
+/* Carry out OP, an operation of the plan for an update of SITE, if
+ * it can be and the user allows it, setting op->done if so.  Returns
+ * non-zero if the operation failed. */
+static int update_op(struct site *site, void *session, struct site_op *op)
 {
-    int ret = 0;
-    struct site_file *current;
-    char *old_full_remote, *full_remote;
+    unsigned int n;
+    int ret;
 
-    for_each_file(current, site) {
-        if (fe_interrupted())
-            break;
-
-        if (current->diff != file_moved || !fe_can_update(current))
-            continue;
-
-        /* The file has been moved */
-        full_remote = file_full_remote(&current->local, site);
-        fe_updating(current);
-        old_full_remote = file_full_remote(&current->stored, site);
-        if (CALL(file_move)(session, old_full_remote, full_remote) != SITE_OK) {
-            ret = 1;
-            fe_updated(current, false, DRIVER_ERR);
-        }
-        else {
-            /* Successful update - file was moved */
-            fe_updated(current, true, NULL);
-            file_uploaded(current, site);
-        }
-        ne_free(old_full_remote);
-        ne_free(full_remote);
+    if (op->error) {
+        fe_updating(op);
+        fe_updated(op, false, op->error);
+        return 1;
     }
 
-    return ret;
-}
-
-
-/* Does everything but file deletes */
-static int update_files(struct site *site, void *session)
-{
-    struct site_file *current;
-    char *full_local, *full_remote;
-    int ret = 0;
-
-    for_each_file(current, site) {
-        if (fe_interrupted())
-            break;
-
-
-        /* This loop only handles changed and new files, so
-         * skip everything else. */
-
-        if (current->type != file_file
-            || current->diff == file_deleted
-            || current->diff == file_moved
-            || current->diff == file_unchanged) continue;
-
-        full_local = file_full_local(&current->local, site);
-        full_remote = file_full_remote(&current->local, site);
-
-        switch (current->diff) {
-        case file_changed: /* File has changed, upload it */
-            if (current->ignore) break;
-            if (!file_contents_changed(current, site)) {
-                /* If the file contents haven't changed, then we can
-                 * just chmod it */
-                if (file_chmod(current, site, session))
-                    ret = 1;
-                break;
-            }
-            /* fall through */
-        case file_new: /* File is new, upload it */
-            if (!fe_can_update(current))
-                break;
-            if (current->diff == file_changed && site->nooverwrite) {
-                /* Must delete remote file before uploading new copy.
-                 * FIXME: Icky hack to convince the FE we are about to
-                 * delete the file */
-                current->diff = file_deleted;
-                fe_updating(current);
-                if (CALL(file_delete)(session, full_remote) != SITE_OK) {
-                    fe_updated(current, false, DRIVER_ERR);
-                    ret = 1;
-                    current->diff = file_changed;
-                    /* Don't upload it! */
-                    break;
-                }
-                else {
-                    fe_updated(current, true, NULL);
-                    current->diff = file_changed;
-                    /* The file is no longer on the server: if the
-                     * upload fails, the next update must upload it
-                     * as a new file, rather than delete it again. */
-                    current->stored.exists = false;
-                }
-            }
-            fe_updating(current);
-            /* Now, upload it */
-            if (site->safemode && current->server.exists) {
-                /* Only do this for files we do know the remote modtime for */
-                int cret;
-                cret = CALL(file_upload_cond)(session,
-                    full_local, full_remote, current->local.ascii,
-                    current->server.time);
-                switch (cret) {
-                case SITE_ERRORS:
-                    fe_updated(current, false, DRIVER_ERR);
-                    ret = 1;
-                    break;
-                case SITE_FAILED:
-                    fe_updated(current, false,
-                                _("Remote file has been modified - not overwriting with local changes"));
-                    ret = 1;
-                    break;
-                default:
-                    /* Success case */
-                    if (file_upload_done(current, site, session)) ret = 1;
-                    break;
-                }
-            }
-            else if (site->tempupload) {
-                /* Do temp file upload followed by a move */
-                char *temp_remote = temp_upload_filename(full_remote, site);
-                if (temp_remote == NULL) {
-                    fe_updated(current, false,
-                               _("Filename too long for a temporary upload"));
-                    ret = 1;
-                }
-                else if (CALL(file_upload)(session, full_local, temp_remote,
-                                           current->local.ascii) != SITE_OK) {
-                    fe_updated(current, false, DRIVER_ERR);
-                    ret = 1;
-                }
-                else {
-                    /* Successful upload... now move it */
-                    if (CALL(file_move)(session, temp_remote,
-                                         full_remote) != SITE_OK) {
-                        fe_updated(current, false, DRIVER_ERR);
-                        /* Originally coded to delete the temporary file
-                         * here, but, on second thoughts... if something
-                         * is broken, let's not try to be too clever, else
-                         * we might make it worse. */
-                        ret = 1;
-                    }
-                    else {
-                        /* Successful move */
-                        if (file_upload_done(current, site, session))
-                            ret = 1;
-                    }
-                }
-                ne_free(temp_remote);
-            }
-            else {
-                /* Normal unconditional upload */
-                if (CALL(file_upload)(session, full_local, full_remote,
-                                       current->local.ascii) != SITE_OK) {
-                    fe_updated(current, false, DRIVER_ERR);
-                    ret = 1;
-                }
-                else {
-                    /* Successful upload. */
-                    if (file_upload_done(current, site, session)) ret = 1;
-                }
-            }
-            break;
-
-        default: /* Ignore everything else */
-            break;
-        }
-        ne_free(full_remote);
-        ne_free(full_local);
+    /* An operation which needs one which was not done would fail, or
+     * do harm. */
+    for (n = 0; n < op->nneeds; n++) {
+        if (!op->needs[n]->done)
+            return 0;
     }
 
-    return ret;
+    /* Setting permissions is not prompted for. */
+    if (op->type != site_op_chmod && !fe_can_update(op))
+        return 0;
 
-}
-
-static int update_delete_directories(struct site *site, void *session)
-{
-    struct site_file *current, *prev;
-    int ret = 0;
-
-    /* This one must iterate through the list BACKWARDS, so
-     * directories are deleted bottom up */
-    for (current=site->files_tail; current!=NULL; current=prev) {
-	prev = current->prev;
-	if ((current->type==file_dir) && (current->diff == file_deleted)) {
-	    char *full_remote;
-	    if (!fe_can_update(current)) continue;
-	    full_remote = file_full_remote(&current->stored, site);
-	    fe_updating(current);
-	    if (CALL(dir_remove)(session, full_remote) != SITE_OK) {
-		ret = 1;
-		fe_updated(current, false, DRIVER_ERR);
-	    } else {
-		/* Successful delete */
-		fe_updated(current, true, NULL);
-		file_delete(site, current);
-	    }
-	    free(full_remote);
-	}
+    switch (op->type) {
+    case site_op_mkdir:
+        ret = update_mkdir(site, session, op);
+        break;
+    case site_op_rmdir:
+        ret = update_rmdir(site, session, op);
+        break;
+    case site_op_transfer:
+        ret = update_transfer(site, session, op);
+        break;
+    case site_op_delete:
+        ret = update_delete(site, session, op);
+        break;
+    case site_op_move:
+        ret = update_move(site, session, op);
+        break;
+    default:
+        ret = update_chmod(site, session, op);
+        break;
     }
-    return ret;
-}
 
-static int update_links(struct site *site, void *session)
-{
-    struct site_file *current, *next;
-    int ret = 0;
-
-    for (current=site->files; current!=NULL; current=next) {
-	char *full_remote;
-	next = current->next;
-	if (current->type != file_link) continue;
-
-	full_remote = file_full_remote(&current->local, site);
-	switch (current->diff) {
-	case file_new:
-	    fe_updating(current);
-	    if (CALL(link_create)(session, full_remote, 
-				  current->local.linktarget) != SITE_OK) {
-		fe_updated(current, false, DRIVER_ERR);
-		ret = 1;
-	    } else {
-		fe_updated(current, true, NULL);
-		current->diff = file_unchanged;
-	    }
-	    break;
-	case file_changed:
-	    fe_updating(current);
-	    if (CALL(link_change)(session, full_remote,
-				   current->local.linktarget) != SITE_OK) {
-		fe_updated(current, false, DRIVER_ERR);
-		ret = 1;
-	    } else {
-		fe_updated(current, true, NULL);
-		current->diff = file_unchanged;
-	    }
-	    break;
-	case file_deleted:
-	    fe_updating(current);
-	    if (CALL(link_delete)(session, full_remote) != SITE_OK) {
-		fe_updated(current, false, DRIVER_ERR);
-		ret = 1;
-	    } else {
-		fe_updated(current, true, NULL);
-		file_delete(site, current);
-	    }
-	default:
-		break;
-	}
-	free(full_remote);
-    }
+    op->done = ret == 0;
     return ret;
 }
 
@@ -862,26 +749,11 @@ static int update_lock_site(struct site *site, void *session)
     return SITE_OK;
 }
 
-/* Updates the remote site.
- *
- * Executes each of the site_update_* functions in turn (if their
- * guard evaluates to true).
- */
 int site_update(struct site *site)
 {
-    int ret = 0, num;
-    const struct handler {
-        int (*func)(struct site *, void *session);
-        int guard;
-    } handlers[] = {
-        { update_delete_files, !site->nodelete },
-        { update_create_directories, 1 },
-        { update_move_files, site->checkmoved },
-        { update_files, 1 },
-        { update_links, site->symlinks == sitesym_maintain },
-        { update_delete_directories, !site->nodelete },
-        { NULL, 1 }
-    };
+    struct site_plan *plan;
+    struct site_op *op;
+    int ret;
     void *session;
 
     ret = proto_init(site, &session);
@@ -901,18 +773,14 @@ int site_update(struct site *site)
         return ret;
     }
 
-    for (num = 0; handlers[num].func != NULL && !fe_interrupted()
+    plan = site_plan_update(site);
+    for (op = plan->ops; op != NULL && !fe_interrupted()
              && (ret == 0 || site->keep_going);
-         num++) {
-        if (handlers[num].guard) {
-            int newret;
-
-            newret = (*handlers[num].func)(site, session);
-            if (newret != 0) {
-                ret = newret;
-            }
-        }
+         op = op->next) {
+        if (update_op(site, session, op))
+            ret = 1;
     }
+    site_plan_destroy(plan);
 
     if (fe_interrupted()) {
         ret = SITE_INTERRUPTED;
@@ -1009,17 +877,12 @@ void site_read_local_state(struct site *site)
                     NE_DEBUG(DEBUG_FILES, "ignoring.\n");
                     continue;
                 }
-                else if (site->symlinks == sitesym_follow) {
-                    NE_DEBUG(DEBUG_FILES, "followed - ");
-                    /* Else, carry on as normal, stat the real file */
-                    if (stat(full, &item) == -1) {
-                        /* It's probably a broken link */
-                        NE_DEBUG(DEBUG_FILES, "broken.\n");
-                        continue;
-                    }
-                }
-                else {
-                    NE_DEBUG(DEBUG_FILES, "maintained:\n");
+                NE_DEBUG(DEBUG_FILES, "followed - ");
+                /* Else, carry on as normal, stat the real file */
+                if (stat(full, &item) == -1) {
+                    /* It's probably a broken link */
+                    NE_DEBUG(DEBUG_FILES, "broken.\n");
+                    continue;
                 }
             }
 
@@ -1049,20 +912,6 @@ void site_read_local_state(struct site *site)
                 local.size = item.st_size;
                 local.ascii = file_isascii(fname, site);
                 type = file_file;
-            }
-            else if (S_ISLNK(item.st_mode)) {
-                char tmp[BUFSIZ];
-                ssize_t len;
-
-                type = file_link;
-                NE_DEBUG(DEBUG_FILES, "symlink being maintained.\n");
-                len = readlink(full, tmp, sizeof tmp);
-                if (len == -1) {
-                    fe_warning(_("The target of the symlink could not be read."),
-                               full, strerror(errno));
-                    continue;
-                }
-                local.linktarget = ne_strndup(tmp, len);
             }
             else if (S_ISDIR(item.st_mode)) {
                 type = file_dir;
@@ -1178,8 +1027,6 @@ static enum file_type proto_file_type(enum proto_filetype type)
     switch (type) {
     case proto_dir:
         return file_dir;
-    case proto_link:
-        return file_link;
     case proto_file:
     default:
         return file_file;

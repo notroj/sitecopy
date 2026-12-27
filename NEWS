@@ -31,6 +31,14 @@ Changes in release 0.18:
 * WebDAV: don't delete a directory which is not empty on the server (#48).
 * New "password-command" rcfile option runs a command to get the password (#8).
 * WebDAV: Fix a username given without a password being ignored.
+* The "symlinks maintain" mode, which no protocol supported, is removed.
+* Updates are made in an order in which each change can be made:
+ - Fix a file replacing a directory, or the reverse (#46).
+ - Fix loss of files which swap or rotate names with checkmoved (#66).
+ - An update stops at the first failure, unless --keep-going is given.
+ - --keep-going: changes which need one which failed are not attempted.
+ - nodelete: a file replaced by a directory or a moved file is deleted.
+ - lowercase: a file renamed only in case is not moved on the server.
 
 Changes in release 0.17:
 * Update to neon 0.37.1; require neon 0.29+.

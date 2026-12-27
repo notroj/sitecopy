@@ -521,9 +521,6 @@ int rcfile_read(struct site **sites)
                 if (strcmp(val, "follow") == 0) {
                     this_site->symlinks = sitesym_follow;
                 }
-                else if (strcmp(val, "maintain") == 0) {
-                    this_site->symlinks = sitesym_maintain;
-                }
                 else if (strcmp(val, "ignore") == 0) {
                     this_site->symlinks = sitesym_ignore;
                 }
@@ -693,9 +690,6 @@ int rcfile_verify(struct site *any_site)
 #ifdef USE_FTP
         any_site->driver = &ftp_driver;
         /* FTP checks */
-        if (any_site->symlinks == sitesym_maintain) {
-            return SITE_NOMAINTAIN;
-        }
 #ifndef SC_FTP_SSL
         if (any_site->ftp_secure) {
             return SITE_NOFTPSSL;
@@ -714,9 +708,6 @@ int rcfile_verify(struct site *any_site)
         }
         if (any_site->perms == sitep_all || any_site->dirperms) {
             return SITE_NOPERMS;
-        }
-        if (any_site->symlinks == sitesym_maintain) {
-            return SITE_NOMAINTAIN;
         }
         break;
 #else /* !USE_DAV */

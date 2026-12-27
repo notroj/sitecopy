@@ -15,6 +15,7 @@ script (no real network access needed) installed as the `rsh' and
 """
 
 import os
+import re
 
 import pytest
 
@@ -97,8 +98,9 @@ def test_unreachable_first_file_not_marked_done(make_sftp_env):
     for name in ("a", "b", "c"):
         (env["local"] / name).write_text("")
 
+    # The update stops at the first file, whichever of them that is.
     res = assert_update_fails(env)
-    assert "Uploading a" in res.stdout
+    assert re.search("Uploading [abc]: .* failed", res.stdout), res.stdout
 
 
 def test_unreachable_rerun_still_fails(make_sftp_env):

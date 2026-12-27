@@ -285,9 +285,6 @@ const struct proto_driver rsh_driver = {
     file_chmod,
     dir_create,
     dir_remove,
-    NULL, /* create link */
-    NULL, /* change link target */
-    NULL, /* delete link */
     fetch_list, /* fetch list. */
     error,
     get_dummy_port,

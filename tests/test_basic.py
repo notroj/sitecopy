@@ -142,8 +142,6 @@ REJECTED_CONFIGS = [
      "Safe mode cannot be used in conjunction with nooverwrite"),
     ("ftp", ["safe", "tempupload"],
      "Safe mode cannot be used in conjunction with tempupload"),
-    ("dav", ["symlinks maintain"], "WebDAV cannot maintain symbolic links"),
-    ("ftp", ["symlinks maintain"], "FTP cannot maintain symbolic links"),
     ("dav", ["permissions all"], "File permissions are not supported in WebDAV"),
     ("dav", ["checkmoved renames"], None),
     # WebDAV has no login directory for a directory to be relative to.
@@ -191,6 +189,34 @@ def test_relative_remote(tmp_path):
     res = run_sitecopy(senv, ["--view", "testsite"])
     assert res.returncode != 0, res.stdout + res.stderr
     assert "rcfile corrupt" in res.stdout + res.stderr
+
+def test_symlinks_maintain_rejected(sitecopy_env):
+    # The mode to maintain symbolic links, which no protocol
+    # supported, is no longer a value of the symlinks option.
+    add_site_lines(sitecopy_env, "symlinks maintain")
+    res = run_sitecopy(sitecopy_env, ["--view", "testsite"])
+    assert res.returncode != 0, res.stdout + res.stderr
+    assert "rcfile corrupt" in res.stdout + res.stderr
+
+def test_stored_link_dropped(sitecopy_env):
+    # A link recorded in the stored state, by a version which had a
+    # mode to maintain symbolic links, is dropped when the state is
+    # read.
+    write_tree(sitecopy_env["local"], {"a.txt": "A\n"})
+    res = run_sitecopy(sitecopy_env, ["--catchup", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    state = sitecopy_env["store"] / "testsite"
+    state.write_text(state.read_text().replace(
+        "<items>\n", "<items>\n<item><type><type-link/></type>"
+        "<filename>link.txt</filename>\n<linktarget>a.txt</linktarget>"
+        "</item>\n"))
+    assert "link.txt" in state.read_text()
+
+    assert_no_update(sitecopy_env)
+    res = run_sitecopy(sitecopy_env, ["--catchup", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "link.txt" not in state.read_text()
+    assert "a.txt" in state.read_text()
 
 # -- Storage file locking ---------------------------------------------------
 

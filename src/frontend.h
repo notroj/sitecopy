@@ -18,16 +18,22 @@
 */
 
 /* You MUST implement all of the below functions in the front end.
- * After a site_update call, for each file which is being updated
- * the following calls are made:
- *   if (fe_can_update(file))  {
- *       fe_updating(file);
- *       fe_updated(file, true, NULL) if the update was successful, or
- *       fe_updated(file, false, "error message") otherwise.
+ * During a site_update call, for each operation of the update the
+ * following calls are made:
+ *   if (fe_can_update(op))  {
+ *       fe_updating(op);
+ *       fe_updated(op, true, NULL) if the operation was successful, or
+ *       fe_updated(op, false, "error message") otherwise.
  *   }
- * Similarly for site_synch calls.
- * If fe_can_updated(file) returns false, the update of that file
- * will not continue.
+ * If fe_can_update(op) returns false, the operation is not done, nor
+ * are the operations which need it to have been done.  For an
+ * operation which cannot be done, e.g. since it conflicts with an
+ * option of the site, only fe_updating and a failing fe_updated are
+ * called.  No calls are made for an operation which only sets
+ * permissions; fe_setting_perms and fe_set_perms are called instead.
+ *
+ * During a site_synch call, fe_synching and fe_synched are called for
+ * each file in the same way.
  *
  * During a file transfer, whenever a block is written to the remote
  * site, fe_transfer_progress(bytes_transferred, bytes_total) is 
@@ -104,9 +110,9 @@ int fe_accept_cert(const ne_ssl_certificate *cert, int failures);
  * FE_LBUFSIZ. */
 int fe_decrypt_clicert(const ne_ssl_client_cert *cert, char *password);
 
-int fe_can_update(const struct site_file *file);
-void fe_updating(const struct site_file *file);
-void fe_updated(const struct site_file *file, int success, const char *error);
+int fe_can_update(const struct site_op *op);
+void fe_updating(const struct site_op *op);
+void fe_updated(const struct site_op *op, int success, const char *error);
 
 /* Also called during updates: */
 void fe_setting_perms(const struct site_file *file);

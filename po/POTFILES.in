@@ -6,6 +6,7 @@
 ./src/nulldriver.c
 ./src/davdriver.c
 ./src/sitefiles.c
+./src/siteplan.c
 ./src/sites.c
 ./src/common.c
 ./src/ftp.c

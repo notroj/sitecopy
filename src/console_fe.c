@@ -689,11 +689,9 @@ static const char *get_symlinks_mode(struct site *site)
 {
     switch (site->symlinks) {
     case sitesym_ignore:
-	return _("Ignored");
-    case sitesym_maintain:
-	return _("Maintained");
+        return _("Ignored");
     default:
-	return _("Followed");
+        return _("Followed");
     }
 }
 
@@ -1115,46 +1113,35 @@ int fe_interrupted(void)
     return interrupted;
 }
 
-int fe_can_update(const struct site_file *file)
+int fe_can_update(const struct site_op *op)
 {
     char tmp[256];
 
-    if (interrupted) return false;
-    if (!prompting) return true;
+    if (interrupted)
+        return false;
+    if (!prompting)
+        return true;
 
-    switch (file->type) {
-    case file_dir:
-	if (file->diff == file_new) {
-	    printf(_("Create %s/"), file_name(file));
-	} else {
-	    printf(_("Delete %s/"), file_name(file));
-	}
-	break;
-    case file_file:
-	switch (file->diff) {
-	case file_changed:
-	case file_new: 
-            ne_snprintf(tmp, sizeof tmp, "%" NE_FMT_OFF_T, file->local.size);
-	    printf(_("Upload %s (%s bytes)"), file_name(file), tmp);
-            break;
-	case file_deleted: printf(_("Delete %s"), file_name(file)); break;
-	case file_moved: printf(_("Move %s->%s"), file->stored.filename,
-				 file_name(file)); break;
-	default:
-	    assert(0);
-	    break;
-	}
-	break;
-    case file_link:
-	switch (file->diff) {
-	case file_changed: printf(_("Change %s"), file_name(file)); break;
-	case file_new: printf(_("Create %s"), file_name(file)); break;
-	case file_deleted: printf(_("Remove %s"), file_name(file)); break;
-	default:
-	    assert(0);
-	    break;
-	}
-	break;
+    switch (op->type) {
+    case site_op_mkdir:
+        printf(_("Create %s/"), op->name);
+        break;
+    case site_op_rmdir:
+        printf(_("Delete %s/"), op->name);
+        break;
+    case site_op_transfer:
+        ne_snprintf(tmp, sizeof tmp, "%" NE_FMT_OFF_T, op->file->local.size);
+        printf(_("Upload %s (%s bytes)"), op->name, tmp);
+        break;
+    case site_op_delete:
+        printf(_("Delete %s"), op->name);
+        break;
+    case site_op_move:
+        printf(_("Move %s->%s"), op->from, op->name);
+        break;
+    default:
+        assert(0);
+        break;
     }
     printf(_("? (y/n) "));
     fflush(stdout);
@@ -1205,82 +1192,54 @@ void fe_set_perms(const struct site_file *file, int success,
     }
 }
 
-/* Called when the given files is about to be updated */
-void fe_updating(const struct site_file *file)
+void fe_updating(const struct site_op *op)
 {
     if (quiet) {
         if (quiet == 1) {
-            printf("%s\n", file_name(file));
+            printf("%s\n", op->name);
         }
         return;
     }
 
     in_transfer = 0;
-    switch (file->type) {
-    case file_dir:
-        if (file->diff == file_new) {
-            line_start(_("Creating %s/: "), file_name(file));
-        }
-        else {
-            line_start(_("Deleting %s/: "), file_name(file));
-        }
+    switch (op->type) {
+    case site_op_mkdir:
+        line_start(_("Creating %s/: "), op->name);
         break;
-    case file_file:
-        switch (file->diff) {
-        case file_changed:
-        case file_new:
-            bar_start(_("Uploading %s: ["), file_name(file));
-            break;
-        case file_deleted:
-            line_start(_("Deleting %s: "), file_name(file));
-            break;
-        case file_moved:
-            line_start(_("Moving %s->%s: "), file->stored.filename,
-                       file->local.filename);
-            break;
-        default:
-            assert(0);
-            break;
-        }
+    case site_op_rmdir:
+        line_start(_("Deleting %s/: "), op->name);
         break;
-    case file_link:
-        switch (file->diff) {
-        case file_changed:
-            line_start(_("Changing %s: "), file_name(file));
-            break;
-        case file_new:
-            line_start(_("Creating %s: "), file_name(file));
-            break;
-        case file_deleted:
-            line_start(_("Deleting %s: "), file_name(file));
-            break;
-        default:
-            assert(0);
-        }
+    case site_op_transfer:
+        bar_start(_("Uploading %s: ["), op->name);
+        break;
+    case site_op_delete:
+        line_start(_("Deleting %s: "), op->name);
+        break;
+    case site_op_move:
+        line_start(_("Moving %s->%s: "), op->from, op->name);
+        break;
+    default:
+        assert(0);
         break;
     }
-
 }
 
-void fe_updated(const struct site_file *file, int success, const char *error)
+void fe_updated(const struct site_op *op, int success, const char *error)
 {
     char wrap = error && strlen(error) < 30 ? ' ' : '\n';
 
     /* Progress must stay in step with upload_total, which counts only
-     * changed and new files; moves, deletions and the pre-upload
-     * delete of nooverwrite mode must not advance the counter. */
-    if (file->diff == file_changed || file->diff == file_new) {
-        upload_sofar += file->local.size;
-    }
+     * the files uploaded. */
+    if (op->type == site_op_transfer)
+        upload_sofar += op->file->local.size;
 
     if (quiet > 0) {
-        if (! success) {
-            printf(_("Failed to update %s:%c%s\n"), file_name(file), wrap, error);
+        if (!success) {
+            printf(_("Failed to update %s:%c%s\n"), op->name, wrap, error);
         }
         return;
     }
-    if (file->type == file_dir
-        || (file->diff != file_changed && file->diff != file_new)) {
+    if (op->type != site_op_transfer) {
         if (success) {
             line_finish(_("done.\n"));
         }
@@ -1340,9 +1299,6 @@ void fe_synching(const struct site_file *file)
         default:
             break;
         }
-        break;
-    case file_link:
-        /* TODO-ng */
         break;
     }
 }
@@ -1413,25 +1369,21 @@ void fe_transfer_progress(ne_off_t num, ne_off_t total)
 
 void fe_connection(fe_status status, const char *info) {}
 
-void fe_fetch_found(const struct site_file *file) 
+void fe_fetch_found(const struct site_file *file)
 {
     char tmp[80];
 
-    switch (file->type)  {
+    switch (file->type) {
     case file_dir:
-	printf(_("Directory: %s/\n"), file->stored.filename);
-	break;
+        printf(_("Directory: %s/\n"), file->stored.filename);
+        break;
     case file_file:
-	/* TODO: could put checksum or modtime in here as appropriate */
+        /* TODO: could put checksum or modtime in here as appropriate */
         ne_snprintf(tmp, sizeof tmp, "%" NE_FMT_OFF_T, file->stored.size);
-	printf(_("File: %s - size %s%s\n"), 
-	       file->stored.filename, tmp, 
-	       file->stored.ascii?_(" (ASCII)"):"");
-	break;
-    case file_link:
-	printf(_("Link: %s - target %s\n"), file->stored.filename,
-	       file->stored.linktarget);
-	break;
+        printf(_("File: %s - size %s%s\n"),
+               file->stored.filename, tmp,
+               file->stored.ascii ? _(" (ASCII)") : "");
+        break;
     }
 }
 
@@ -1483,10 +1435,6 @@ static int verify_sites(struct site *sites, enum action act)
         case SITE_INVALIDPORT:
             printf(_("%s: Invalid port used in site `%s'.\n"),
                     progname, current->name);
-            break;
-        case SITE_NOMAINTAIN:
-            printf(_("%s: %s cannot maintain symbolic links (site `%s').\n"),
-                    progname, site_get_protoname(current), current->name);
             break;
         case SITE_NOREMOTEREL:
             printf(_("%s: Cannot use a relative remote directory in %s (site `%s').\n"), progname, site_get_protoname(current), current->name);

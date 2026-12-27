@@ -87,16 +87,6 @@ static int fetch_list(void *session, const char *dirname, int need_modtimes,
     return SITE_OK;
 }
 
-static int unimp_link2(void *session, const char *l, const char *target)
-{
-    return SITE_UNSUPPORTED;
-}
- 
-static int unimp_link1(void *session, const char *l)
-{
-    return SITE_UNSUPPORTED;
-}
-
 static int null_get_port(struct site *site)
 {
     return 0;
@@ -124,9 +114,6 @@ const struct proto_driver null_driver = {
     null_chmod,
     null_onearg,
     null_onearg,
-    unimp_link2, /* create link */
-    unimp_link2, /* change link target */
-    unimp_link1, /* delete link */
     fetch_list,
     null_error,
     null_get_port,

@@ -45,8 +45,7 @@ int file_perms_changed(struct site_file *file, struct site *site);
 /* Macro, used mainly internally to the sites code to dump a file. */
 #define DEBUG_DUMP_FILE(ch, file)			\
 NE_DEBUG(ch, "%s: local=%s stored=%s, %s%s\n",		\
-       (file->type==file_file)?"File":(			\
-	   file->type==file_dir?"Dir":"Link"),		\
+       (file->type==file_file)?"File":"Dir",		\
        file->local.filename?file->local.filename:".",	\
        file->stored.filename?file->stored.filename:".",	\
        DEBUG_GIVE_DIFF(file->diff),			\
@@ -195,12 +194,6 @@ static inline enum file_diff file_compare(const enum file_type type,
         }
         break;
 
-    case file_link:
-        if (strcmp(first->linktarget, second->linktarget) != 0) {
-            return file_changed;
-        }
-        break;
-
     case file_file:
         switch (site->state_method) {
         case state_timesize:
@@ -241,6 +234,30 @@ static inline enum file_diff file_compare(const enum file_type type,
  * site. Returns 0 on success or -1 on error.
  */
 int file_checksum(const char *fname, struct file_state *state, struct site *s);
+
+/* Returns a temporary name for the file named FILENAME, in the same
+ * directory, ne_malloc-allocated: FILENAME with a ".in." prefix
+ * inserted after any directories, and a random suffix, so that it
+ * isn't the name of another file on the server.  Returns NULL if the
+ * name would be too long. */
+char *file_temp_name(const char *filename);
+
+/* A plan: the operations which make a set of changes, in the order
+ * in which they are to be done. */
+struct site_plan {
+    struct site_op *ops;
+};
+
+/* Returns the plan of the operations which update the remote site of
+ * SITE to match the local site, from the differences between the
+ * local and stored state of each file.  Each operation follows those
+ * it needs to have been done, listed in its 'needs' array.  The plan
+ * must be destroyed with site_plan_destroy before the files list is
+ * next changed, other than by carrying the plan out. */
+struct site_plan *site_plan_update(struct site *site);
+
+/* Destroys a plan. */
+void site_plan_destroy(struct site_plan *plan);
 
 /* Returns whether a file of given name is exclude from the given site */
 int file_isexcluded(const char *filename, struct site *site);

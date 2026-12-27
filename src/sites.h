@@ -39,16 +39,16 @@
    Description of the sitecopy "Data Model"
    ----------------------------------------
    
-   SITES are made up of lists of FILES.  A file can be a directory, a
-   link, or an actual file, but, we call it a FILE, whichever of these
-   it actually is.  The "type" member of site_file indicates the file
+   SITES are made up of lists of FILES.  A file can be a directory or
+   an actual file, but, we call it a FILE, whichever of these it
+   actually is.  The "type" member of site_file indicates the file
    type.
 
    Several STATES are associated with each file.  A state records all
    the relevant properties of a file *at a given point in time*: its
    filename, size, last modification time, checksum, file permissions,
    etc etc.  Note that some properties are redundant for some files;
-   e.g., a directory has no checksum, or link target.
+   e.g., a directory has no checksum.
    
    It is important to realize that a "filename" is a part of a file
    STATE, note merely another property of the file.  This is because
@@ -132,17 +132,12 @@
  
     - modification time and size
     - checksum of contents
-    - link target 
  
   The method chosen dictates when we need to update the remote copy of
   the site. For a given file, exactly ONE method is used to define
-  state.  The same method is used for all files of the same type in
-  any given site.  For link files, the linktarget is always used. For
-  normal files, the user chooses between using modification time and
-  file size, or checksumming - on a per-site basis.
-  
-  For 'link' files, the 'link target' determines the state - only when
-  the link target changes, does the remote site need updating.
+  state.  The same method is used for all files in any given site: the
+  user chooses between using modification time and file size, or
+  checksumming - on a per-site basis.
  
   Checksumming allows you to do random things to the modification
   time, which is what RCS users want. But, it's a muuuch slower than
@@ -225,14 +220,12 @@ enum file_diff {
 
 enum file_type {
     file_file,
-    file_dir,
-    file_link
+    file_dir
 };
 
 struct file_state {
     unsigned char checksum[16]; /* the MD5 checksum of the file */
     char *filename; /* the file name */
-    char *linktarget; /* the target of the link */
     time_t time; /* the last-modification time of the file */
     ne_off_t size; /* the size of the file */
     mode_t mode; /* the protection modes & 0777 of the file */
@@ -277,6 +270,60 @@ struct site_file {
     struct site_file *prev;
 };
 
+/* An update is made by a list of operations, the plan, each of which
+ * makes one change to the remote site.  The plan is put in an order
+ * in which every operation can be done: a directory is created before
+ * anything is put in it and emptied before it is removed, and a name
+ * is free before it is used again, e.g. when a file replaces a
+ * directory or two files swap names.
+ *
+ * The operations say what is done, not where, so that they can
+ * describe changes to the local site too. */
+enum site_op_type {
+    site_op_mkdir, /* Create a directory */
+    site_op_rmdir, /* Remove a directory */
+    site_op_transfer, /* Copy the contents of a file: upload it */
+    site_op_delete, /* Delete a file */
+    site_op_move, /* Move a file to another name */
+    site_op_chmod /* Set the permissions of a file or directory */
+};
+
+/* An operation of a plan */
+struct site_op {
+    enum site_op_type type;
+
+    /* The file operated on. */
+    struct site_file *file;
+
+    /* The name of the item operated on, relative to the site root;
+     * for a move, the name the file is moved to. */
+    char *name;
+    /* For a move, the name the file is moved from; otherwise NULL.
+     * Either name of a move can be a temporary name, where the file
+     * is moved by way of one. */
+    char *from;
+
+    /* If not NULL, why the operation can't be done. */
+    const char *error;
+
+    /* The rest is used only to make the plan and to carry it out. */
+
+    /* The name which the operation brings into use, and the name
+     * which it frees, as they are compared; either may be NULL. */
+    char *claims, *vacates;
+    /* The operations which must be done before this one. */
+    struct site_op **needs;
+    unsigned int nneeds;
+    /* Place in the order used where no operation needs another. */
+    int rank, seq;
+    unsigned int mark; /* Used to find cycles of operations */
+    unsigned int ordered:1; /* The operation has its place in the plan */
+    unsigned int done:1; /* The operation has been done */
+
+    /* The next operation of the plan. */
+    struct site_op *next;
+};
+
 /* Valid file permissions mirroring values */
 enum site_perm_modes {
     sitep_ignore, /* Ignore file permissions */
@@ -287,8 +334,7 @@ enum site_perm_modes {
 /* Valid symlink handling modes */
 enum site_symlink_modes {
     sitesym_ignore,
-    sitesym_follow,
-    sitesym_maintain
+    sitesym_follow
 };
 
 /* Protocol modes */
@@ -521,9 +567,14 @@ void site_catchup(struct site *site);
 int site_verify(struct site *site, int *numremoved);
 
 /* Update the remote site.
- * fe_updating, fe_updated, fe_setting_perms, fe_set_perms may be
- * called during the update. fe_can_update may be called during the
- * update if site->prompting is set.
+ * fe_can_update, fe_updating and fe_updated are called for each
+ * operation of the update, and fe_setting_perms and fe_set_perms as
+ * permissions are set.
+ *
+ * The update stops at the first operation which fails, unless
+ * site->keep_going is set: it then carries on, but the operations
+ * which need one which failed are not attempted, e.g. the uploads to
+ * a directory which could not be created.
  *
  * Returns:
  *   SITE_ERRORS if an error occurred which was reported using

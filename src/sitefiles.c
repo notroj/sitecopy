@@ -36,6 +36,10 @@
 #endif
 
 #include <ctype.h>
+#include <time.h>
+#ifdef HAVE_LIMITS_H
+#include <limits.h>
+#endif
 
 #include "basename.h"
 
@@ -382,23 +386,15 @@ void file_state_copy(struct file_state *dest, const struct file_state *src,
 {
     file_state_destroy(dest);
     memcpy(dest, src, sizeof(struct file_state));
-    if (src->linktarget != NULL) {
-	dest->linktarget = ne_strdup(src->linktarget);
-    }
-    if (src->filename != NULL) {
-	dest->filename = ne_strdup(src->filename);
-    }
+    if (src->filename != NULL)
+        dest->filename = ne_strdup(src->filename);
 }
 
 void file_state_destroy(struct file_state *state)
 {
-    if (state->linktarget != NULL) {
-	free(state->linktarget);
-	state->linktarget = NULL;
-    }
     if (state->filename != NULL) {
-	free(state->filename);
-	state->filename = NULL;
+        ne_free(state->filename);
+        state->filename = NULL;
     }
 }
 
@@ -443,6 +439,28 @@ char *file_full_remote(struct file_state *state, struct site *site)
     }
 
     return ret;
+}
+
+char *file_temp_name(const char *filename)
+{
+    static int seeded = 0;
+    const char *base = strrchr(filename, '/');
+    char buf[PATH_MAX];
+
+    if (!seeded) {
+        srandom(time(NULL) ^ getpid());
+        seeded = 1;
+    }
+
+    base = base ? base + 1 : filename;
+    if (ne_snprintf(buf, sizeof buf, "%.*s.in.%s.%08lx",
+                    (int)(base - filename), filename, base,
+                    (unsigned long)random()) >= sizeof buf - 1) {
+        /* Truncated. */
+        return NULL;
+    }
+
+    return ne_strdup(buf);
 }
 
 char *file_full_local(struct file_state *state, struct site *site)

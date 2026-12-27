@@ -41,7 +41,7 @@ TARGET = sitecopy@EXEEXT@
 TARGET_DEPS = @TARGET_DEPS@
 SUBDIRS = 
 
-OBJECTS = src/sites.o src/sitefiles.o src/sitestore.o \
+OBJECTS = src/sites.o src/sitefiles.o src/siteplan.o src/sitestore.o \
 	src/rcfile.o src/common.o src/nulldriver.o src/lsparser.o \
 	@EXTRAOBJS@
 
@@ -108,6 +108,7 @@ src/nulldriver.o: src/nulldriver.c $(HEADERS)
 src/rcfile.o: src/rcfile.c $(HEADERS)
 src/rshdriver.o: src/rshdriver.c $(HEADERS)
 src/sitefiles.o: src/sitefiles.c $(HEADERS)
+src/siteplan.o: src/siteplan.c $(HEADERS)
 src/sites.o: src/sites.c $(HEADERS)
 src/sitestore.o: src/sitestore.c $(HEADERS)
 lib/basename.o: lib/basename.c lib/basename.h config.h
