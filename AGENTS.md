@@ -73,13 +73,36 @@ this style, including using `ne_free()` rather than `free()`; don't
 reformat untouched functions or whole files as part of an unrelated
 change.
 
-Prefer neon's string and memory helpers (`ne_malloc`, `ne_strdup`,
-`ne_concat`, `ne_buffer_*`, `ne_snprintf`, `ne_strnzcpy`) over manual
-length arithmetic and fixed-size buffers, and free memory with
-`ne_free()`, not `free()`.  sitecopy supports neon 0.29
-and later (`NE_MINIMUM_VERSION(0, 29)` in `configure.ac`), so only use
-APIs present in 0.29; e.g. `ne_strhash()` and `ne_strparam()` need
-0.32 (see `neon/NEWS`).
+Every new function has a comment saying what it does, its parameters
+and its return value, in the style of the function comments in
+`neon/src/*.h`.  A function declared in a header (an internal API used
+by other files) is described only there, by its declaration, not
+again before its definition in the `.c` file; a `static` function is
+described by a comment before its definition.
+
+Keep a change to what it needs: don't add new error messages, special
+cases or branches which the change doesn't require, e.g. a more
+detailed variant of an existing error message for a case it already
+covers.
+
+Messages printed to the user must not include lock tokens,
+credentials or other internal identifiers; give the resource (path or
+URL) and the server's error instead.
+
+## Using neon
+
+- sitecopy supports neon 0.29 and later (`NE_MINIMUM_VERSION(0, 29)`
+  in `configure.ac`), so only use APIs present in 0.29; e.g.
+  `ne_strhash()` and `ne_strparam()` need 0.32 (see `neon/NEWS`).
+- Prefer neon's string and memory helpers (`ne_malloc`, `ne_strdup`,
+  `ne_concat`, `ne_buffer_*`, `ne_snprintf`, `ne_strnzcpy`) over
+  manual length arithmetic and fixed-size buffers.
+- Free memory with `ne_free()`, not `free()`.
+- To append a string literal to an `ne_buffer`, use
+  `ne_buffer_czappend(buf, "/")`, which takes the length at compile
+  time, rather than `ne_buffer_zappend()`.  Use `ne_buffer_zappend()`
+  for other strings, and `ne_buffer_append()` when the length is
+  already known.
 
 ## Testing
 
@@ -228,9 +251,28 @@ The change log is kept in the git commit messages, which follow the
 GNU ChangeLog style.  User-visible changes should additionally be
 summarized in `NEWS`.
 
+`NEWS` entries go under the section for the next, unreleased version,
+at the top of the file, headed `Changes in release X.Y:`.  Before
+adding one, check whether the top section's version has already been
+released: each release is tagged with its bare version number (e.g.
+`0.17`), so if `git tag -l X.Y` lists the top section's version, it
+is released, and its section must not be changed.  In that case,
+start a new section above it for the next version (e.g.
+`Changes in release 0.18:` after 0.17), and add the entry there.
+Never add entries to the section of a released version.
+
+Each `NEWS` entry is a single short line saying what changed for the
+user; the details belong in the commit message.  Group related entries
+as sub-items under a heading, as earlier releases do, e.g.:
+
+    * FTP:
+     - Fix progress shown for ASCII-mode uploads (#77).
+
 Format:
 
-    Short summary sentence:
+    Short summary sentence.
+
+    Fixes #N.
 
     * src/file.c (function_name): Describe what changed.
       (other_function): Describe what changed here.
@@ -247,12 +289,13 @@ Rules:
 - Continuation lines are indented by two spaces; separate entries for
   different files with a blank line.
 - Write complete sentences in the imperative/present tense, starting
-  with a capital letter and ending with a full stop.  Describe *what*
-  changed in the entries; put the *why* in the free-text paragraph.
-- Keep the free-text paragraph short: two or three sentences saying
-  what was wrong and what the change does.  The detail of the
-  implementation belongs in the entries, and background or discussion
-  in the issue or pull request, not in the commit message.
+  with a capital letter and ending with a full stop.
+- The message is only the summary line, the issue references (see
+  "Referencing issues"), if any, and the entries.  Don't add
+  explanatory paragraphs describing the bug, the old behaviour or the
+  design: the summary line says what the change does, the entries say
+  what changed where, and the code and its comments explain the rest.
+  Background and discussion belong in the issue or pull request.
 - Use the conventional phrasings: `New function.`, `New file.`,
   `Removed.`, `Removed; replaced by foo.`, `Use foo.`, `Declare and
   document the above.`, `Update.`
@@ -261,8 +304,8 @@ Rules:
   entry, e.g. `* NEWS: Update.` or
   `* src/lsparser.c (ls_init): Initialize curdir to empty string.`
 - For a change with no functional effect (a simplification, or
-  converting code to the code style), don't add an explanatory
-  paragraph; describe it in the entry and end it with `(no functional
+  converting code to the code style), describe it in the entry and
+  end it with `(no functional
   change).`, e.g.
   `* src/sites.c (update_create_directories): Simplify (no functional change).`
 - Reference bugs as described in "Referencing issues" below.
@@ -305,9 +348,9 @@ GitHub issues and pull requests of notroj/sitecopy are referenced as
 `#N`; bugs in other trackers as `Debian bug #NNNNNN` (in `NEWS`, the
 shorter `Debian #NNNNNN`), or by full URL for any other tracker.
 
-- In the commit message, describe the bug and mention the issue in
-  the explanatory paragraph.  If the commit fully resolves a GitHub
-  issue, end the paragraph with a line `Fixes #N.`: GitHub closes
+- In the commit message, put the references on a line of their own
+  after the summary line.  If the commit fully resolves a GitHub
+  issue, write `Fixes #N.`: GitHub closes
   the issue when the commit reaches master.  If it only partially
   addresses the issue, or is merely related, write `See #N.`
   instead, never a closing keyword (`Fixes`, `Closes`, `Resolves`),
@@ -326,9 +369,7 @@ Example:
 
     Fix fetch of a file with a leading space in its name.
 
-    The FTP LIST parser skipped all whitespace before the file name,
-    so " foo" was fetched as "foo" (Debian bug #496988).
-    Fixes #13.
+    Fixes #13, see Debian bug #496988.
 
     * src/lsparser.c (ls_parse): Skip exactly one space before the
       file name.
