@@ -677,13 +677,83 @@ static int dir_create(void *session, const char *dirname)
     return h2s(sess, ret);
 }
 
-/* TODO: check whether it is empty first */
+/* What a PROPFIND on a collection found, for coll_check_empty. */
+struct coll_contents {
+    const char *path; /* unescaped path of the collection */
+    int found_self; /* the collection itself was listed */
+    int found_member; /* something else was listed */
+};
+
+/* Record in USERDATA, a struct coll_contents, that the resource URI
+ * was listed in the response to a PROPFIND.  Returns NULL, as there is
+ * no private data for the resource.  This is an
+ * ne_props_create_complex callback rather than an ne_props_result,
+ * which is not invoked for a resource for which the server gives only
+ * an error. */
+static void *coll_resource(void *userdata, const ne_uri *uri)
+{
+    struct coll_contents *contents = userdata;
+    char *path = ne_path_unescape(uri->path);
+
+    /* Anything which isn't known to be the collection itself, such as
+     * a path which can't be unescaped, is taken to be a member. */
+    if (path && ne_path_compare(path, contents->path) == 0)
+        contents->found_self = 1;
+    else
+        contents->found_member = 1;
+
+    if (path)
+        ne_free(path);
+
+    return NULL;
+}
+
+/* Check that the collection DIRNAME, of escaped path EDIRNAME, is
+ * empty.  Returns NE_OK if so, or else an NE_* error code with the
+ * session error set; it is an error if the server does not list the
+ * collection. */
+static int coll_check_empty(ne_session *sess, const char *dirname,
+                            const char *edirname)
+{
+    static const ne_propname restype[] = {
+        { "DAV:", "resourcetype" },
+        { NULL }
+    };
+    struct coll_contents contents = { dirname, 0, 0 };
+    ne_propfind_handler *ph;
+    int ret;
+
+    ph = ne_propfind_create(sess, edirname, NE_DEPTH_ONE);
+    ne_propfind_set_private(ph, coll_resource, NULL, &contents);
+    ret = ne_propfind_named(ph, restype, NULL, NULL);
+    ne_propfind_destroy(ph);
+
+    if (ret == NE_OK && contents.found_member) {
+        ne_set_error(sess, _("Directory is not empty on the server"));
+        ret = NE_ERROR;
+    }
+    else if (ret == NE_OK && !contents.found_self) {
+        ne_set_error(sess, _("Could not check that the directory is empty"));
+        ret = NE_ERROR;
+    }
+
+    return ret;
+}
+
+/* Delete the directory DIRNAME, returning a SITE_* code: fails if it
+ * is not empty.  DELETE on a collection removes everything below it
+ * (RFC 4918, section 9.6), which may include files sitecopy doesn't
+ * know about, so this is checked first. */
 static int dir_remove(void *session, const char *dirname)
 {
     ne_session *sess = session;
     char *edirname = coll_escape(dirname);
-    int ret = ne_delete(sess, edirname);
-    free(edirname);
+    int ret = coll_check_empty(sess, dirname, edirname);
+
+    if (ret == NE_OK)
+        ret = ne_delete(sess, edirname);
+
+    ne_free(edirname);
     return h2s(sess, ret);
 }
 

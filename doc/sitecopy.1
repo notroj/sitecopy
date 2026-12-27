@@ -98,7 +98,10 @@ the site, run:
 and all the changed files will be uploaded to the server. Any files
 you delete locally will be deleted remotely too, unless the
 .B nodelete 
-option is specified in the rcfile. If you move any files between
+option is specified in the rcfile. A directory you delete locally is
+only deleted remotely if it is empty once the files uploaded by
+sitecopy have been deleted from it; if it contains anything else, it
+is left alone and the update reports an error. If you move any files between
 directories, the remote files will be deleted from the server then
 uploaded again unless you specify the
 .B checkmoved
