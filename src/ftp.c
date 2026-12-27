@@ -78,6 +78,7 @@ struct ftp_session_s {
     ne_socket *dtpsock;
     unsigned short dtp_port;
     ne_inet_addr *dtp_addr;
+    ne_inet_addr *pasv_addr; /* address from last PASV reply, or NULL */
     
     /* PI connection: */
     ne_sock_addr *pi_addr;
@@ -264,26 +265,32 @@ static int parse_pasv_reply(ftp_session *sess, char *reply)
     start = strchr(reply, ' ');
     if (start == NULL) {
         ftp_seterror(sess, _("Could not find address in PASV response"));
-	return FTP_ERROR;
+        return FTP_ERROR;
     }
-    while (! isdigit(*start) && (*start != '\0'))
-	start++;
+    while (!isdigit(*start) && *start != '\0')
+        start++;
     /* get the host + port */
     if (sscanf(start, "%u,%u,%u,%u,%u,%u", &h1, &h2, &h3, &h4, &p1, &p2) < 6) {
         ftp_seterror(sess, _("Could not parse PASV response"));
-	return FTP_ERROR;
+        return FTP_ERROR;
     }
-    addr[0] = h1 & 0xff; addr[1] = h2 & 0xff;
-    addr[2] = h3 & 0xff; addr[3] = h4 & 0xff;
+    addr[0] = h1 & 0xff;
+    addr[1] = h2 & 0xff;
+    addr[2] = h3 & 0xff;
+    addr[3] = h4 & 0xff;
     /* Record this for future reference */
-    sess->dtp_port = (p1<<8) | p2;
-    sess->dtp_addr = ne_iaddr_make(ne_iaddr_ipv4, addr);
+    if (sess->pasv_addr)
+        ne_iaddr_free(sess->pasv_addr);
+    sess->pasv_addr = ne_iaddr_make(ne_iaddr_ipv4, addr);
+    sess->dtp_addr = sess->pasv_addr;
+    sess->dtp_port = (p1 << 8) | p2;
     if (sess->dtp_addr == NULL) {
         ftp_seterror(sess, _("Invalid IP address in PASV response"));
-	return FTP_ERROR;
+        return FTP_ERROR;
     }
 
-    NE_DEBUG(DEBUG_FTP, "ftp: Parsed PASV response, using port %d\n", sess->dtp_port);
+    NE_DEBUG(DEBUG_FTP, "ftp: Parsed PASV response, using port %d\n",
+             sess->dtp_port);
 
     return FTP_PASSIVE;
 }
@@ -796,12 +803,17 @@ int ftp_finish(ftp_session *sess)
     int ret = FTP_OK;
 
     if (sess->connected) {
-	if (run_command(sess, "QUIT") != FTP_CLOSED) {
-	    ret = FTP_ERROR;
-	}
-        if (sess->pisock) ne_sock_close(sess->pisock);
+        if (run_command(sess, "QUIT") != FTP_CLOSED)
+            ret = FTP_ERROR;
+        if (sess->pisock)
+            ne_sock_close(sess->pisock);
         sess->connected = 0;
     }
+    if (sess->pasv_addr) {
+        ne_iaddr_free(sess->pasv_addr);
+        sess->pasv_addr = sess->dtp_addr = NULL;
+    }
+
     return ret;
 }
 

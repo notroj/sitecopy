@@ -2,6 +2,7 @@ Changes in release 0.18:
 * FTP:
  - Fix progress shown for ASCII-mode uploads (#77).
  - Fix retry of a transfer or listing after reconnecting.
+ - Fix a memory leak for each transfer in passive mode.
 * Empty password, end of input or Ctrl-C at a login prompt aborts.
 * WebDAV: Give up after three failed logins (was: prompt forever).
 * On a terminal, the progress of each upload and download is shown
