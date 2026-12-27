@@ -349,7 +349,7 @@ A site definition is made up of a series of lines:
  [ 
 .BR permissions " { ignore | exec | all | dir } ]"
  [ 
-.BR symlinks " { ignore | follow | maintain } ]"
+.BR symlinks " { ignore | follow } ]"
  [ 
 .BR nodelete " ]"
  [ 
@@ -630,30 +630,20 @@ does not imply
 
 .SS Symbolic Link Handling
 
-Symlinks found in the local site can be either ignored, followed, or
-maintained. In 'follow' mode, the files references by the symlinks
-will be uploaded in their place. In 'maintain' mode, the link would be
-created remotely as well, but this is not currently supported; see
-below. The mode
-used for each site is specified with the
+Symlinks found in the local site can be either ignored or followed.
+In 'follow' mode, the files references by the symlinks will be
+uploaded in their place. The mode used for each site is specified
+with the
 .B symlinks
 rcfile key, which may take the value of
-.B ignore,
-.B follow
+.B ignore
 or
-.B maintain
+.B follow
 to select the mode as appropriate.
 
 The default mode is
 .B follow,
 i.e. symbolic links found in the local site are followed.
-
-.SS Symbolic link Maintain Mode
-
-This mode is not currently supported by any of the protocol drivers:
-a site using the FTP or WebDAV protocol is rejected if
-.B symlinks maintain
-is given.
 
 .SS Deleting and Moving Remote Files
 The 

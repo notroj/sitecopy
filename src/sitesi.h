@@ -45,8 +45,7 @@ int file_perms_changed(struct site_file *file, struct site *site);
 /* Macro, used mainly internally to the sites code to dump a file. */
 #define DEBUG_DUMP_FILE(ch, file)			\
 NE_DEBUG(ch, "%s: local=%s stored=%s, %s%s\n",		\
-       (file->type==file_file)?"File":(			\
-	   file->type==file_dir?"Dir":"Link"),		\
+       (file->type==file_file)?"File":"Dir",		\
        file->local.filename?file->local.filename:".",	\
        file->stored.filename?file->stored.filename:".",	\
        DEBUG_GIVE_DIFF(file->diff),			\
@@ -192,12 +191,6 @@ static inline enum file_diff file_compare(const enum file_type type,
     case file_dir:
         if (site->dirperms) {
             return first->mode != second->mode ? file_changed : file_unchanged;
-        }
-        break;
-
-    case file_link:
-        if (strcmp(first->linktarget, second->linktarget) != 0) {
-            return file_changed;
         }
         break;
 

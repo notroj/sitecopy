@@ -33,7 +33,6 @@
 
 enum proto_filetype {
     proto_file,
-    proto_link,
     proto_dir
 };
 
@@ -113,13 +112,6 @@ struct proto_driver {
     int (*dir_create)(void *sess, const char *dirname);
     int (*dir_remove)(void *sess, const char *dirname);
 
-    /* Creates a link with given target */
-    int (*link_create)(void *session, const char *fn, const char *target);
-    /* Changes a link to point to a different target */
-    int (*link_change)(void *session, const char *fn, const char *target);
-    /* Deletes a link */
-    int (*link_delete)(void *session, const char *fn);
-    
     /* Fetches the list of files.
      * Returns:
      *   PROTO_OK     if the fetch was successful

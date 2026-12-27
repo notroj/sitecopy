@@ -693,57 +693,6 @@ static int update_delete_directories(struct site *site, void *session)
     return ret;
 }
 
-static int update_links(struct site *site, void *session)
-{
-    struct site_file *current, *next;
-    int ret = 0;
-
-    for (current=site->files; current!=NULL; current=next) {
-	char *full_remote;
-	next = current->next;
-	if (current->type != file_link) continue;
-
-	full_remote = file_full_remote(&current->local, site);
-	switch (current->diff) {
-	case file_new:
-	    fe_updating(current);
-	    if (CALL(link_create)(session, full_remote, 
-				  current->local.linktarget) != SITE_OK) {
-		fe_updated(current, false, DRIVER_ERR);
-		ret = 1;
-	    } else {
-		fe_updated(current, true, NULL);
-		current->diff = file_unchanged;
-	    }
-	    break;
-	case file_changed:
-	    fe_updating(current);
-	    if (CALL(link_change)(session, full_remote,
-				   current->local.linktarget) != SITE_OK) {
-		fe_updated(current, false, DRIVER_ERR);
-		ret = 1;
-	    } else {
-		fe_updated(current, true, NULL);
-		current->diff = file_unchanged;
-	    }
-	    break;
-	case file_deleted:
-	    fe_updating(current);
-	    if (CALL(link_delete)(session, full_remote) != SITE_OK) {
-		fe_updated(current, false, DRIVER_ERR);
-		ret = 1;
-	    } else {
-		fe_updated(current, true, NULL);
-		file_delete(site, current);
-	    }
-	default:
-		break;
-	}
-	free(full_remote);
-    }
-    return ret;
-}
-
 static void proto_finish(struct site *site, void *session)
 {
     proto_seterror(site, session);
@@ -878,7 +827,6 @@ int site_update(struct site *site)
         { update_create_directories, 1 },
         { update_move_files, site->checkmoved },
         { update_files, 1 },
-        { update_links, site->symlinks == sitesym_maintain },
         { update_delete_directories, !site->nodelete },
         { NULL, 1 }
     };
@@ -1009,17 +957,12 @@ void site_read_local_state(struct site *site)
                     NE_DEBUG(DEBUG_FILES, "ignoring.\n");
                     continue;
                 }
-                else if (site->symlinks == sitesym_follow) {
-                    NE_DEBUG(DEBUG_FILES, "followed - ");
-                    /* Else, carry on as normal, stat the real file */
-                    if (stat(full, &item) == -1) {
-                        /* It's probably a broken link */
-                        NE_DEBUG(DEBUG_FILES, "broken.\n");
-                        continue;
-                    }
-                }
-                else {
-                    NE_DEBUG(DEBUG_FILES, "maintained:\n");
+                NE_DEBUG(DEBUG_FILES, "followed - ");
+                /* Else, carry on as normal, stat the real file */
+                if (stat(full, &item) == -1) {
+                    /* It's probably a broken link */
+                    NE_DEBUG(DEBUG_FILES, "broken.\n");
+                    continue;
                 }
             }
 
@@ -1049,20 +992,6 @@ void site_read_local_state(struct site *site)
                 local.size = item.st_size;
                 local.ascii = file_isascii(fname, site);
                 type = file_file;
-            }
-            else if (S_ISLNK(item.st_mode)) {
-                char tmp[BUFSIZ];
-                ssize_t len;
-
-                type = file_link;
-                NE_DEBUG(DEBUG_FILES, "symlink being maintained.\n");
-                len = readlink(full, tmp, sizeof tmp);
-                if (len == -1) {
-                    fe_warning(_("The target of the symlink could not be read."),
-                               full, strerror(errno));
-                    continue;
-                }
-                local.linktarget = ne_strndup(tmp, len);
             }
             else if (S_ISDIR(item.st_mode)) {
                 type = file_dir;
@@ -1178,8 +1107,6 @@ static enum file_type proto_file_type(enum proto_filetype type)
     switch (type) {
     case proto_dir:
         return file_dir;
-    case proto_link:
-        return file_link;
     case proto_file:
     default:
         return file_file;

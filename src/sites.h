@@ -39,16 +39,16 @@
    Description of the sitecopy "Data Model"
    ----------------------------------------
    
-   SITES are made up of lists of FILES.  A file can be a directory, a
-   link, or an actual file, but, we call it a FILE, whichever of these
-   it actually is.  The "type" member of site_file indicates the file
+   SITES are made up of lists of FILES.  A file can be a directory or
+   an actual file, but, we call it a FILE, whichever of these it
+   actually is.  The "type" member of site_file indicates the file
    type.
 
    Several STATES are associated with each file.  A state records all
    the relevant properties of a file *at a given point in time*: its
    filename, size, last modification time, checksum, file permissions,
    etc etc.  Note that some properties are redundant for some files;
-   e.g., a directory has no checksum, or link target.
+   e.g., a directory has no checksum.
    
    It is important to realize that a "filename" is a part of a file
    STATE, note merely another property of the file.  This is because
@@ -132,17 +132,12 @@
  
     - modification time and size
     - checksum of contents
-    - link target 
  
   The method chosen dictates when we need to update the remote copy of
   the site. For a given file, exactly ONE method is used to define
-  state.  The same method is used for all files of the same type in
-  any given site.  For link files, the linktarget is always used. For
-  normal files, the user chooses between using modification time and
-  file size, or checksumming - on a per-site basis.
-  
-  For 'link' files, the 'link target' determines the state - only when
-  the link target changes, does the remote site need updating.
+  state.  The same method is used for all files in any given site: the
+  user chooses between using modification time and file size, or
+  checksumming - on a per-site basis.
  
   Checksumming allows you to do random things to the modification
   time, which is what RCS users want. But, it's a muuuch slower than
@@ -225,14 +220,12 @@ enum file_diff {
 
 enum file_type {
     file_file,
-    file_dir,
-    file_link
+    file_dir
 };
 
 struct file_state {
     unsigned char checksum[16]; /* the MD5 checksum of the file */
     char *filename; /* the file name */
-    char *linktarget; /* the target of the link */
     time_t time; /* the last-modification time of the file */
     ne_off_t size; /* the size of the file */
     mode_t mode; /* the protection modes & 0777 of the file */
@@ -287,8 +280,7 @@ enum site_perm_modes {
 /* Valid symlink handling modes */
 enum site_symlink_modes {
     sitesym_ignore,
-    sitesym_follow,
-    sitesym_maintain
+    sitesym_follow
 };
 
 /* Protocol modes */

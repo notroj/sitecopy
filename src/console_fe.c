@@ -689,11 +689,9 @@ static const char *get_symlinks_mode(struct site *site)
 {
     switch (site->symlinks) {
     case sitesym_ignore:
-	return _("Ignored");
-    case sitesym_maintain:
-	return _("Maintained");
+        return _("Ignored");
     default:
-	return _("Followed");
+        return _("Followed");
     }
 }
 
@@ -1119,42 +1117,36 @@ int fe_can_update(const struct site_file *file)
 {
     char tmp[256];
 
-    if (interrupted) return false;
-    if (!prompting) return true;
+    if (interrupted)
+        return false;
+    if (!prompting)
+        return true;
 
     switch (file->type) {
     case file_dir:
-	if (file->diff == file_new) {
-	    printf(_("Create %s/"), file_name(file));
-	} else {
-	    printf(_("Delete %s/"), file_name(file));
-	}
-	break;
+        if (file->diff == file_new)
+            printf(_("Create %s/"), file_name(file));
+        else
+            printf(_("Delete %s/"), file_name(file));
+        break;
     case file_file:
-	switch (file->diff) {
-	case file_changed:
-	case file_new: 
+        switch (file->diff) {
+        case file_changed:
+        case file_new:
             ne_snprintf(tmp, sizeof tmp, "%" NE_FMT_OFF_T, file->local.size);
-	    printf(_("Upload %s (%s bytes)"), file_name(file), tmp);
+            printf(_("Upload %s (%s bytes)"), file_name(file), tmp);
             break;
-	case file_deleted: printf(_("Delete %s"), file_name(file)); break;
-	case file_moved: printf(_("Move %s->%s"), file->stored.filename,
-				 file_name(file)); break;
-	default:
-	    assert(0);
-	    break;
-	}
-	break;
-    case file_link:
-	switch (file->diff) {
-	case file_changed: printf(_("Change %s"), file_name(file)); break;
-	case file_new: printf(_("Create %s"), file_name(file)); break;
-	case file_deleted: printf(_("Remove %s"), file_name(file)); break;
-	default:
-	    assert(0);
-	    break;
-	}
-	break;
+        case file_deleted:
+            printf(_("Delete %s"), file_name(file));
+            break;
+        case file_moved:
+            printf(_("Move %s->%s"), file->stored.filename, file_name(file));
+            break;
+        default:
+            assert(0);
+            break;
+        }
+        break;
     }
     printf(_("? (y/n) "));
     fflush(stdout);
@@ -1243,21 +1235,6 @@ void fe_updating(const struct site_file *file)
             break;
         }
         break;
-    case file_link:
-        switch (file->diff) {
-        case file_changed:
-            line_start(_("Changing %s: "), file_name(file));
-            break;
-        case file_new:
-            line_start(_("Creating %s: "), file_name(file));
-            break;
-        case file_deleted:
-            line_start(_("Deleting %s: "), file_name(file));
-            break;
-        default:
-            assert(0);
-        }
-        break;
     }
 
 }
@@ -1341,9 +1318,6 @@ void fe_synching(const struct site_file *file)
             break;
         }
         break;
-    case file_link:
-        /* TODO-ng */
-        break;
     }
 }
 
@@ -1413,25 +1387,21 @@ void fe_transfer_progress(ne_off_t num, ne_off_t total)
 
 void fe_connection(fe_status status, const char *info) {}
 
-void fe_fetch_found(const struct site_file *file) 
+void fe_fetch_found(const struct site_file *file)
 {
     char tmp[80];
 
-    switch (file->type)  {
+    switch (file->type) {
     case file_dir:
-	printf(_("Directory: %s/\n"), file->stored.filename);
-	break;
+        printf(_("Directory: %s/\n"), file->stored.filename);
+        break;
     case file_file:
-	/* TODO: could put checksum or modtime in here as appropriate */
+        /* TODO: could put checksum or modtime in here as appropriate */
         ne_snprintf(tmp, sizeof tmp, "%" NE_FMT_OFF_T, file->stored.size);
-	printf(_("File: %s - size %s%s\n"), 
-	       file->stored.filename, tmp, 
-	       file->stored.ascii?_(" (ASCII)"):"");
-	break;
-    case file_link:
-	printf(_("Link: %s - target %s\n"), file->stored.filename,
-	       file->stored.linktarget);
-	break;
+        printf(_("File: %s - size %s%s\n"),
+               file->stored.filename, tmp,
+               file->stored.ascii ? _(" (ASCII)") : "");
+        break;
     }
 }
 
@@ -1483,10 +1453,6 @@ static int verify_sites(struct site *sites, enum action act)
         case SITE_INVALIDPORT:
             printf(_("%s: Invalid port used in site `%s'.\n"),
                     progname, current->name);
-            break;
-        case SITE_NOMAINTAIN:
-            printf(_("%s: %s cannot maintain symbolic links (site `%s').\n"),
-                    progname, site_get_protoname(current), current->name);
             break;
         case SITE_NOREMOTEREL:
             printf(_("%s: Cannot use a relative remote directory in %s (site `%s').\n"), progname, site_get_protoname(current), current->name);

@@ -905,21 +905,6 @@ static int fetch_list(void *session, const char *dirname, int need_modtimes,
     return h2s(sess,ret);
 }
 
-static int unimp_link2(void *session, const char *l, const char *target)
-{
-    ne_session *sess = session;
-    ne_set_error(sess, "Operation not supported");
-    return SITE_UNSUPPORTED;
-}
- 
-static int unimp_link1(void *session, const char *l)
-{
-    ne_session *sess = session;
-    ne_set_error(sess, "Operation not supported");
-    return SITE_UNSUPPORTED;
-}
-
-
 /* The timeout requested for the lock on the site, in seconds: long
  * enough for any update, while a lock left by a run which was killed
  * does not stay forever. */
@@ -1018,9 +1003,6 @@ const struct proto_driver dav_driver = {
     file_chmod,
     dir_create,
     dir_remove,
-    unimp_link2, /* create link */
-    unimp_link2, /* change link target */
-    unimp_link1, /* delete link */
     fetch_list,
     error,
     get_server_port,

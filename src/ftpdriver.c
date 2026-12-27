@@ -194,9 +194,6 @@ const struct proto_driver ftp_driver = {
     file_chmod,
     dir_create,
     dir_remove,
-    NULL, /* create link */
-    NULL, /* change link target */
-    NULL, /* delete link */
     fetch_list,
     error,
     get_server_port,

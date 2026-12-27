@@ -354,8 +354,7 @@ int site_write_stored_state(struct site *site)
         current = sorted[i];
         scprintf(site, "<item>");
         scprintf(site, "<type><type-%s/></type>",
-                 current->type == file_file ? "file"
-                 : current->type == file_dir ? "directory" : "link");
+                 current->type == file_file ? "file" : "directory");
         /* escape filenames correctly for XML. */
         fname = fn_escape(current->stored.filename);
         scprintf(site, "<filename>%s</filename>\n", fname);
@@ -365,10 +364,6 @@ int site_write_stored_state(struct site *site)
                      current->stored.mode); /* three-digit octal */
         }
         switch (current->type) {
-        case file_link:
-            scprintf(site, "<linktarget>%s</linktarget>",
-                     current->stored.linktarget);
-            break;
         case file_file:
             scprintf(site, "<size>%" NE_FMT_OFF_T "</size>",
                      current->stored.size);
@@ -469,6 +464,7 @@ struct site_xmldoc {
     struct file_state server;
     ne_buffer *cdata;
     unsigned int truth:2; /* 0: invalid, 1: true, 2: false */
+    unsigned int link:1; /* the item is a link */
 };
 
 static int start_element(void *userdata, int parent,
@@ -487,6 +483,7 @@ static int start_element(void *userdata, int parent,
         memset(&doc->server, 0, sizeof doc->server);
         /* Initialize perms bits to invalid state */
         doc->stored.mode = INVALID_MODE;
+        doc->link = 0;
     }
 
     if (state == SITE_ELM_ascii) {
@@ -504,7 +501,7 @@ static int char_data(void *userdata, int state, const char *cdata, size_t len)
 }
 
 static int end_element(void *userdata, int state,
-                       const char *nspace, const char *name) 
+                       const char *nspace, const char *name)
 {
     struct site_xmldoc *doc = userdata;
     const char *cdata = doc->cdata->data;
@@ -513,92 +510,99 @@ static int end_element(void *userdata, int state,
     /* Dispatch Ajax */
     switch (state) {
     case SITE_ELM_opt_state_method_timesize:
-	doc->site->stored_state_method = state_timesize;
-	break;
+        doc->site->stored_state_method = state_timesize;
+        break;
     case SITE_ELM_opt_state_method_checksum:
-	doc->site->stored_state_method = state_checksum;
-	break;
+        doc->site->stored_state_method = state_checksum;
+        break;
     case SITE_ELM_type_file:
-	doc->type = file_file;
-	break;
+        doc->type = file_file;
+        break;
     case SITE_ELM_type_directory:
-	doc->type = file_dir;
-	break;
+        doc->type = file_dir;
+        break;
     case SITE_ELM_type_link:
-	doc->type = file_link;
-	break;
+        doc->link = 1;
+        break;
     case SITE_ELM_filename:
-	doc->stored.filename = fn_unescape(cdata);
-	break;
+        doc->stored.filename = fn_unescape(cdata);
+        break;
     case SITE_ELM_checksum:
-	if (strlen(cdata) > 32) {
+        if (strlen(cdata) > 32) {
             ne_snprintf(err, sizeof err, _("Invalid checksum at line %d"),
                         ne_xml_currentline(doc->parser));
             ne_xml_set_error(doc->parser, err);
-	    return -1;
-	} else {
-	    /* FIXME: validate */
-	    ne_ascii_to_md5(cdata, doc->stored.checksum);
+            return -1;
+        }
+        else {
+            /* FIXME: validate */
+            ne_ascii_to_md5(cdata, doc->stored.checksum);
 #ifdef DEBUGGING
-	    {
-		char tmp[33];
-		ne_md5_to_ascii(doc->stored.checksum, tmp);
-		NE_DEBUG(DEBUG_FILES, "Checksum recoded: [%32s]\n", tmp);
-	    }
+            {
+                char tmp[33];
+                ne_md5_to_ascii(doc->stored.checksum, tmp);
+                NE_DEBUG(DEBUG_FILES, "Checksum recoded: [%32s]\n", tmp);
+            }
 #endif /* DEBUGGING */
-	}
-	break;
+        }
+        break;
     case SITE_ELM_size:
         errno = 0;
-	doc->stored.size = sc_strtoff(cdata, NULL, 10);
+        doc->stored.size = sc_strtoff(cdata, NULL, 10);
         if (errno == ERANGE)
             goto overflow_err;
-	break;
+        break;
     case SITE_ELM_protection:
-	doc->stored.mode = strtoul(cdata, NULL, 8);
-	break;
+        doc->stored.mode = strtoul(cdata, NULL, 8);
+        break;
     case SITE_ELM_server_modtime:
-	doc->server.time = strtol(cdata, NULL, 10);
-	if (doc->server.time == LONG_MIN || doc->server.time == LONG_MAX)
+        doc->server.time = strtol(cdata, NULL, 10);
+        if (doc->server.time == LONG_MIN || doc->server.time == LONG_MAX)
             goto overflow_err;
-	doc->server.exists = true;
-	break;
+        doc->server.exists = true;
+        break;
     case SITE_ELM_modtime:
-	doc->stored.time = strtol(cdata, NULL, 10);
-	if (doc->stored.time == LONG_MIN || doc->stored.time == LONG_MAX)
+        doc->stored.time = strtol(cdata, NULL, 10);
+        if (doc->stored.time == LONG_MIN || doc->stored.time == LONG_MAX)
             goto overflow_err;
-	break;
+        break;
     case SITE_ELM_true:
-	doc->truth = 1;
-	break;
+        doc->truth = 1;
+        break;
     case SITE_ELM_false:
-	doc->truth = 2;
-	break;
+        doc->truth = 2;
+        break;
     case SITE_ELM_ascii:
-	if (doc->truth) {
-	    doc->stored.ascii = doc->truth == 1;
-	} else {
+        if (doc->truth) {
+            doc->stored.ascii = doc->truth == 1;
+        }
+        else {
             ne_snprintf(err, sizeof err, _("Boolean missing in 'ascii' "
                                            "at line %d"),
                         ne_xml_currentline(doc->parser));
             ne_xml_set_error(doc->parser, err);
-	    return -1;
-	}
-	break;
-    case SITE_ELM_linktarget:
-	doc->stored.linktarget = ne_strdup(cdata);
-	break;
-    case SITE_ELM_item: {
-	struct site_file *file;
-	doc->stored.exists = true;
-	file = file_set_stored(doc->type, &doc->stored, doc->site);
-	if (doc->server.exists) {
-	    file_state_copy(&file->server, &doc->server, doc->site);
-	}
-	DEBUG_DUMP_FILE_PROPS(DEBUG_FILES, file, doc->site);
-    }	break;
+            return -1;
+        }
+        break;
+    case SITE_ELM_item:
+        if (doc->link) {
+            /* A link, stored by a version which had a mode to
+             * maintain links, is dropped. */
+            if (doc->stored.filename)
+                ne_free(doc->stored.filename);
+        }
+        else {
+            struct site_file *file;
+
+            doc->stored.exists = true;
+            file = file_set_stored(doc->type, &doc->stored, doc->site);
+            if (doc->server.exists)
+                file_state_copy(&file->server, &doc->server, doc->site);
+            DEBUG_DUMP_FILE_PROPS(DEBUG_FILES, file, doc->site);
+        }
+        break;
     default:
-	break;
+        break;
     }
 
     return 0;

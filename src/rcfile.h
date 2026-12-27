@@ -81,7 +81,6 @@ int init_netrc(void);
  *  SITE_NOLOCALDIR   if no local directory has been specified
  *  SITE_ACCESSLOCALDIR  if the local directory is not readable
  *  SITE_INVALIDPORT  if an invalid port name has been specified
- *  SITE_NOMAINTAIN   if the proto driver doesn't support symlink maintain mode
  *  SITE_NOREMOTEREL  if the proto driver doesn't allow relative remote dirs
  *  SITE_NOPERMS      if the proto driver doesn't support permissions
  *  SITE_NOLOCALREL   if a local relative dir could not be used
@@ -109,7 +108,6 @@ int rcfile_verify(struct site *any_site);
 #define SITE_NOLOCALDIR 925
 #define SITE_ACCESSLOCALDIR 926
 #define SITE_INVALIDPORT 927
-#define SITE_NOMAINTAIN 928
 #define SITE_NOREMOTEREL 929
 #define SITE_NOLOCALREL 930
 #define SITE_NOPERMS 931

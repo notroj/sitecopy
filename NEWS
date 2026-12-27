@@ -31,6 +31,7 @@ Changes in release 0.18:
 * WebDAV: don't delete a directory which is not empty on the server (#48).
 * New "password-command" rcfile option runs a command to get the password (#8).
 * WebDAV: Fix a username given without a password being ignored.
+* The "symlinks maintain" mode, which no protocol supported, is removed.
 
 Changes in release 0.17:
 * Update to neon 0.37.1; require neon 0.29+.
