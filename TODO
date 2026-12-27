@@ -27,8 +27,6 @@ Known Standards Compliance Problems:
 Required Features for one-point-oh:
 
 - A --force-overwrite to force updates... maybe --prompt-overwrite too.
-- Filename conflict resolution for update mode, as per bug... or at LEAST,
-  conflict detection: can be done in file_set, not too hard probably.
 - Read HTTP proxy from HTTP_PROXY/http_proxy environment variable.
 - Document files list order dependancies.
 - Do netrc lookups for the proxy too

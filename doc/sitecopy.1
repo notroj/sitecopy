@@ -107,6 +107,14 @@ uploaded again unless you specify the
 .B checkmoved
 option in the rcfile.
 
+The update is made in an order in which each change can be made: for
+instance, if you replace a directory by a file of the same name, the
+directory is removed from the server before the file is uploaded.
+Files which have swapped names are moved by way of a temporary name,
+which has a
+.B .in.
+prefix and a random suffix.
+
 At any time, if you wish to see what changes you have made to the
 local site since the last update, you can run
 .br
@@ -214,7 +222,11 @@ only, displays the progress (percentage complete) of data transfer.
 Keep going past errors in 
 .B Update Mode
 or 
-.B Synch Mode
+.B Synch Mode.
+Without this option, an update stops at the first operation which
+fails.  With it, the update carries on, but leaves out the operations
+which need one which failed, such as the uploads to a directory which
+could not be created.
 
 .IP "-a, --allsites"
 Perform the given operation on all sites - applicable for all
@@ -651,6 +663,10 @@ The
 option may be used to prevent remote files from ever being
 deleted. This may be useful if you keep large amounts of data on the
 remote server which you do not need to store locally as well.
+A file is still deleted if you replace it locally by a directory of
+the same name, or move another file to its name. A directory is
+always kept, so replacing a directory by a file of the same name
+fails the update.
 
 If your server does not allow you to upload changed files over
 existing files, then you can use the

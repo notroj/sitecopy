@@ -112,6 +112,226 @@ def test_delete_directory_not_empty(site):
 
     # Once the directory is empty, it is deleted.
     server_exec(site, "rm '%s/dir/sub dir/theirs.txt'" % site["root"])
+# -- Name conflicts ---------------------------------------------------------
+#
+# Updates in which a name on the server is reused: by an item of
+# another type, or by another file, when files are moved.  The
+# operations must be done in an order in which each name is free
+# before it is used again, whatever move handling is configured.
+
+CONFLICT_TREE = {
+    "keep.txt": "Kept\n",
+    "foo/": None,
+    "foo/a.txt": "File a in foo\n",
+    "foo/sub/": None,
+    "foo/sub/b.txt": "File b in foo/sub, longer\n",
+    "bar": "The file bar, longer still\n",
+}
+
+def test_file_replaces_directory(site):
+    # A directory is replaced by a file of the same name: the
+    # directory must be removed before the file is uploaded (#46).
+    setup_site(site, CONFLICT_TREE)
+    local = site["local"]
+    shutil.rmtree(local / "foo")
+    (local / "foo").write_text("Now a file\n")
+    update_and_check(site)
+
+def test_directory_replaces_file(site):
+    # A file is replaced by a directory of the same name: the file
+    # must be deleted before the directory is created (#46).
+    setup_site(site, CONFLICT_TREE)
+    local = site["local"]
+    (local / "bar").unlink()
+    write_tree(local, {"bar/": None, "bar/c.txt": "File c\n",
+                       "bar/deep/": None, "bar/deep/d.txt": "File d\n"})
+    update_and_check(site)
+
+@pytest.mark.axes("state", "moves")
+def test_file_and_directory_exchange_names(site):
+    # A file takes the name of a directory, and a directory that of
+    # the file, with a file moved from the one directory to the other.
+    setup_site(site, CONFLICT_TREE)
+    local = site["local"]
+    (local / "bar").rename(local / "tmp")
+    (local / "bar").mkdir()
+    (local / "foo/a.txt").rename(local / "bar/a.txt")
+    shutil.rmtree(local / "foo")
+    (local / "tmp").rename(local / "foo")
+    update_and_check(site)
+
+@pytest.mark.axes("state", "moves")
+def test_file_moved_into_directory_of_its_name(site):
+    # The file bar becomes bar/bar: the directory can't be created
+    # until the file has gone, nor the file moved until it is.
+    setup_site(site, CONFLICT_TREE)
+    local = site["local"]
+    (local / "bar").rename(local / "tmp")
+    (local / "bar").mkdir()
+    (local / "tmp").rename(local / "bar/bar")
+    update_and_check(site)
+
+@pytest.mark.axes("state", "moves")
+def test_file_replaces_its_directory(site):
+    # The file foo/sub/b.txt becomes foo: the directory can't be
+    # removed until the file has left it, nor the file moved until
+    # the directory has gone.
+    setup_site(site, CONFLICT_TREE)
+    local = site["local"]
+    (local / "foo/sub/b.txt").rename(local / "tmp")
+    shutil.rmtree(local / "foo")
+    (local / "tmp").rename(local / "foo")
+    update_and_check(site)
+
+SWAP_TREE = {
+    "aaa.txt": "aaa\n",
+    "mmm.txt": "mmm, longer\n",
+    "zzz.txt": "zzz, longer still\n",
+    "d1/": None,
+    "d1/f.txt": "f in d1\n",
+    "d2/": None,
+    "d2/f.txt": "f in d2, longer\n",
+}
+
+def assert_only_moves(site, res):
+    """Check that an update of files renamed locally only moved files
+    on the server, if the site detects renames."""
+    if renames_detected(site):
+        assert "Moving" in res.stdout, res.stdout
+        assert "Uploading" not in res.stdout, res.stdout
+        assert "Deleting" not in res.stdout, res.stdout
+
+@pytest.mark.axes("state", "moves")
+def test_swapped_names(site):
+    # Two files swap names: whichever is moved first would overwrite
+    # the other (#66).
+    setup_site(site, SWAP_TREE)
+    local = site["local"]
+    (local / "aaa.txt").rename(local / "tmp")
+    (local / "zzz.txt").rename(local / "aaa.txt")
+    (local / "tmp").rename(local / "zzz.txt")
+    assert_only_moves(site, update_and_check(site))
+
+@pytest.mark.axes("state", "moves")
+def test_rotated_names(site):
+    # Three files rotate names (#66).
+    setup_site(site, SWAP_TREE)
+    local = site["local"]
+    (local / "aaa.txt").rename(local / "tmp")
+    (local / "mmm.txt").rename(local / "aaa.txt")
+    (local / "zzz.txt").rename(local / "mmm.txt")
+    (local / "tmp").rename(local / "zzz.txt")
+    assert_only_moves(site, update_and_check(site))
+
+@pytest.mark.axes("state", "moves")
+def test_swapped_between_directories(site):
+    # Two files of the same name swap directories, which `checkmoved'
+    # detects without `renames'.
+    setup_site(site, SWAP_TREE)
+    local = site["local"]
+    (local / "d1/f.txt").rename(local / "tmp")
+    (local / "d2/f.txt").rename(local / "d1/f.txt")
+    (local / "tmp").rename(local / "d2/f.txt")
+    res = update_and_check(site)
+    if moves_detected(site):
+        assert "Moving" in res.stdout, res.stdout
+        assert "Uploading" not in res.stdout, res.stdout
+
+@pytest.mark.axes("state", "moves")
+def test_renamed_in_sequence(site):
+    # zzz.txt is deleted, mmm.txt takes its name, and aaa.txt the name
+    # of mmm.txt: each move must wait for its new name to be free.
+    for first, second, third in (("aaa.txt", "mmm.txt", "zzz.txt"),
+                                 ("zzz.txt", "mmm.txt", "aaa.txt")):
+        setup_site(site, SWAP_TREE)
+        local = site["local"]
+        (local / second).rename(local / third)
+        (local / first).rename(local / second)
+        res = update_and_check(site)
+        if renames_detected(site):
+            assert "Uploading" not in res.stdout, res.stdout
+        # Start again from an empty site.
+        for path in local.iterdir():
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+        update_and_check(site)
+
+@pytest.mark.axes("state", "moves")
+def test_new_file_at_old_name(site):
+    # A file is renamed, and a new file created under its old name.
+    setup_site(site, SWAP_TREE)
+    local = site["local"]
+    (local / "aaa.txt").rename(local / "renamed.txt")
+    (local / "aaa.txt").write_text("A new file, of another size\n")
+    update_and_check(site)
+
+@pytest.mark.site_lines("nodelete")
+def test_nodelete_directory_replaces_file(site):
+    # With nodelete, a file is still deleted if a directory replaces
+    # it, as it is when a changed file replaces it.
+    setup_site(site, CONFLICT_TREE)
+    local = site["local"]
+    (local / "bar").unlink()
+    (local / "keep.txt").unlink()
+    write_tree(local, {"bar/": None, "bar/c.txt": "File c\n"})
+    update_and_check(site, gone=["bar"])
+    assert "keep.txt" in remote_tree(site)
+
+@pytest.mark.site_lines("nodelete")
+def test_nodelete_file_replaces_directory(site):
+    # With nodelete, a directory is kept on the server, so a file
+    # can't replace it: the update fails, saying so, without changing
+    # the directory, and with --keep-going makes the other changes.
+    setup_site(site, CONFLICT_TREE)
+    local = site["local"]
+    before = remote_tree(site)
+    shutil.rmtree(local / "foo")
+    (local / "foo").write_text("Now a file\n")
+    (local / "new.txt").write_text("New\n")
+    for _ in range(2):
+        res = run_sitecopy(site, ["--keep-going", "--update", "testsite"])
+        assert res.returncode == 1, res.stdout + res.stderr
+        assert "Uploading foo: " in res.stdout, res.stdout
+        assert "kept on the server by nodelete" in res.stdout, res.stdout
+        assert remote_tree(site) == dict(before, **{"new.txt": md5(b"New\n")})
+
+def test_update_after_failed_operation(site):
+    # A directory which already exists on the server can't be created.
+    # The update stops there; with --keep-going it carries on, but
+    # without the operations which need the directory.
+    setup_site(site, {"keep.txt": "Kept\n"})
+    create_remote(site, "there/other.txt", "Not in the site\n")
+    local = site["local"]
+    write_tree(local, {"there/": None, "there/in.txt": "In\n",
+                       "there/sub/": None, "there/sub/s.txt": "Sub\n",
+                       "new.txt": "New\n"})
+    res = run_sitecopy(site, ["--update", "testsite"])
+    assert res.returncode == 1, res.stdout + res.stderr
+    assert "Creating there/: failed" in res.stdout, res.stdout
+    assert "new.txt" not in res.stdout, res.stdout
+    assert "there/in.txt" not in res.stdout, res.stdout
+    assert "there/sub" not in res.stdout, res.stdout
+    assert set(remote_tree(site)) == {"keep.txt", "there/",
+                                      "there/other.txt"}
+
+    for _ in range(2):
+        res = run_sitecopy(site, ["--keep-going", "--update", "testsite"])
+        assert res.returncode == 1, res.stdout + res.stderr
+        assert "Creating there/: failed" in res.stdout, res.stdout
+        assert "there/in.txt" not in res.stdout, res.stdout
+        assert "there/sub" not in res.stdout, res.stdout
+        assert set(remote_tree(site)) == {"keep.txt", "new.txt", "there/",
+                                          "there/other.txt"}
+
+@pytest.mark.site_lines("lowercase", "state checksum", "checkmoved renames")
+def test_lowercase_rename_changing_case(site):
+    # A file renamed only in the case of its name has the same name
+    # on the server with lowercase, so nothing is moved there.
+    setup_site(site, {"File.TXT": "Mixed\n"})
+    local = site["local"]
+    (local / "File.TXT").rename(local / "FILE.txt")
     update_and_check(site)
 
 # -- Safe mode ------------------------------------------------------------
@@ -152,7 +372,10 @@ def test_remote_change_deleted(site):
     (site["local"] / "page.txt").unlink()
     (site["local"] / "other.txt").unlink()
 
-    res = run_sitecopy(site, ["--update", "testsite"])
+    # The update would stop at a file which is not deleted without
+    # --keep-going, whichever of the files comes first.
+    update = ["--keep-going", "--update", "testsite"]
+    res = run_sitecopy(site, update)
     if "safe" in site["config"]:
         for _ in range(2):
             assert res.returncode == 1, res.stdout + res.stderr
@@ -164,7 +387,7 @@ def test_remote_change_deleted(site):
             assert "other.txt" not in remote
             # The file is not marked as deleted, so a later update
             # fails in the same way.
-            res = run_sitecopy(site, ["--update", "testsite"])
+            res = run_sitecopy(site, update)
     else:
         assert res.returncode == 0, res.stdout + res.stderr
         assert_trees_match(site)

@@ -1113,7 +1113,7 @@ int fe_interrupted(void)
     return interrupted;
 }
 
-int fe_can_update(const struct site_file *file)
+int fe_can_update(const struct site_op *op)
 {
     char tmp[256];
 
@@ -1122,30 +1122,25 @@ int fe_can_update(const struct site_file *file)
     if (!prompting)
         return true;
 
-    switch (file->type) {
-    case file_dir:
-        if (file->diff == file_new)
-            printf(_("Create %s/"), file_name(file));
-        else
-            printf(_("Delete %s/"), file_name(file));
+    switch (op->type) {
+    case site_op_mkdir:
+        printf(_("Create %s/"), op->name);
         break;
-    case file_file:
-        switch (file->diff) {
-        case file_changed:
-        case file_new:
-            ne_snprintf(tmp, sizeof tmp, "%" NE_FMT_OFF_T, file->local.size);
-            printf(_("Upload %s (%s bytes)"), file_name(file), tmp);
-            break;
-        case file_deleted:
-            printf(_("Delete %s"), file_name(file));
-            break;
-        case file_moved:
-            printf(_("Move %s->%s"), file->stored.filename, file_name(file));
-            break;
-        default:
-            assert(0);
-            break;
-        }
+    case site_op_rmdir:
+        printf(_("Delete %s/"), op->name);
+        break;
+    case site_op_transfer:
+        ne_snprintf(tmp, sizeof tmp, "%" NE_FMT_OFF_T, op->file->local.size);
+        printf(_("Upload %s (%s bytes)"), op->name, tmp);
+        break;
+    case site_op_delete:
+        printf(_("Delete %s"), op->name);
+        break;
+    case site_op_move:
+        printf(_("Move %s->%s"), op->from, op->name);
+        break;
+    default:
+        assert(0);
         break;
     }
     printf(_("? (y/n) "));
@@ -1197,67 +1192,54 @@ void fe_set_perms(const struct site_file *file, int success,
     }
 }
 
-/* Called when the given files is about to be updated */
-void fe_updating(const struct site_file *file)
+void fe_updating(const struct site_op *op)
 {
     if (quiet) {
         if (quiet == 1) {
-            printf("%s\n", file_name(file));
+            printf("%s\n", op->name);
         }
         return;
     }
 
     in_transfer = 0;
-    switch (file->type) {
-    case file_dir:
-        if (file->diff == file_new) {
-            line_start(_("Creating %s/: "), file_name(file));
-        }
-        else {
-            line_start(_("Deleting %s/: "), file_name(file));
-        }
+    switch (op->type) {
+    case site_op_mkdir:
+        line_start(_("Creating %s/: "), op->name);
         break;
-    case file_file:
-        switch (file->diff) {
-        case file_changed:
-        case file_new:
-            bar_start(_("Uploading %s: ["), file_name(file));
-            break;
-        case file_deleted:
-            line_start(_("Deleting %s: "), file_name(file));
-            break;
-        case file_moved:
-            line_start(_("Moving %s->%s: "), file->stored.filename,
-                       file->local.filename);
-            break;
-        default:
-            assert(0);
-            break;
-        }
+    case site_op_rmdir:
+        line_start(_("Deleting %s/: "), op->name);
+        break;
+    case site_op_transfer:
+        bar_start(_("Uploading %s: ["), op->name);
+        break;
+    case site_op_delete:
+        line_start(_("Deleting %s: "), op->name);
+        break;
+    case site_op_move:
+        line_start(_("Moving %s->%s: "), op->from, op->name);
+        break;
+    default:
+        assert(0);
         break;
     }
-
 }
 
-void fe_updated(const struct site_file *file, int success, const char *error)
+void fe_updated(const struct site_op *op, int success, const char *error)
 {
     char wrap = error && strlen(error) < 30 ? ' ' : '\n';
 
     /* Progress must stay in step with upload_total, which counts only
-     * changed and new files; moves, deletions and the pre-upload
-     * delete of nooverwrite mode must not advance the counter. */
-    if (file->diff == file_changed || file->diff == file_new) {
-        upload_sofar += file->local.size;
-    }
+     * the files uploaded. */
+    if (op->type == site_op_transfer)
+        upload_sofar += op->file->local.size;
 
     if (quiet > 0) {
-        if (! success) {
-            printf(_("Failed to update %s:%c%s\n"), file_name(file), wrap, error);
+        if (!success) {
+            printf(_("Failed to update %s:%c%s\n"), op->name, wrap, error);
         }
         return;
     }
-    if (file->type == file_dir
-        || (file->diff != file_changed && file->diff != file_new)) {
+    if (op->type != site_op_transfer) {
         if (success) {
             line_finish(_("done.\n"));
         }

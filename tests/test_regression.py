@@ -32,6 +32,20 @@ from ftpserver import REMOTE_FILES
 
 pytestmark = [pytest.mark.protocol("ftp"), pytest.mark.default_config]
 
+def planned_update(env, tree, change):
+    """Mark the given tree as updated for the site, with no server
+    needed, call change(local) to change the local files, and return
+    the operations which an update would then make, in order, as
+    shown by --dry-run: e.g. "Deleting a.txt"."""
+    write_tree(env["local"], tree)
+    res = run_sitecopy(env, ["--catchup", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    change(env["local"])
+    res = run_sitecopy(env, ["--dry-run", "--update", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    return [line.split(": ")[0] for line in res.stdout.splitlines()
+            if re.match("(Creating|Deleting|Moving|Uploading) ", line)]
+
 def stored_items(site):
     """Return the filenames recorded in the site's stored state."""
     state = (site["store"] / "testsite").read_text()
@@ -349,6 +363,150 @@ def test_tempupload_name_clash(site):
     assert remote.get(".in.page.txt") == md5(b"A real file\n"), remote
     assert remote.get("page.txt") == md5(b"Page\n"), remote
 
+
+# -- Order of the operations of an update ---------------------------------
+
+# A temporary name, as shown for a file moved by way of one.
+TEMP = r"\.in\.%s\.[0-9a-f]{8}"
+
+ORDER_TREE = {
+    "keep.txt": "Kept\n",
+    "foo/": None,
+    "foo/a.txt": "File a in foo\n",
+    "foo/sub/": None,
+    "foo/sub/b.txt": "File b in foo/sub, longer\n",
+    "bar": "The file bar, longer still\n",
+    "zzz": "The file zzz\n",
+}
+
+def test_update_order(sitecopy_env):
+    # Where no operation needs another, files are deleted, then
+    # directories created, files moved, files uploaded, and directories
+    # removed.
+    def change(local):
+        (local / "bar").unlink()
+        shutil.rmtree(local / "foo/sub")
+        write_tree(local, {"new/": None, "new/n.txt": "New\n"})
+        (local / "foo/a.txt").rename(local / "new/a.txt")
+        (local / "keep.txt").write_text("Kept, and changed\n")
+
+    add_site_lines(sitecopy_env, "checkmoved")
+    assert planned_update(sitecopy_env, ORDER_TREE, change) == [
+        "Deleting foo/sub/b.txt", "Deleting bar", "Creating new/",
+        "Moving foo/a.txt->new/a.txt", "Uploading new/n.txt",
+        "Uploading keep.txt", "Deleting foo/sub/"]
+
+def test_update_order_file_replaces_directory(sitecopy_env):
+    # A directory replaced by a file is removed before the file is
+    # uploaded, rather than after every upload (#46).
+    def change(local):
+        shutil.rmtree(local / "foo")
+        (local / "foo").write_text("Now a file\n")
+        (local / "new.txt").write_text("New\n")
+
+    ops = planned_update(sitecopy_env, ORDER_TREE, change)
+    assert sorted(ops[:2]) == ["Deleting foo/a.txt", "Deleting foo/sub/b.txt"]
+    assert ops[2:] == ["Uploading new.txt", "Deleting foo/sub/",
+                       "Deleting foo/", "Uploading foo"]
+
+def test_update_order_directory_replaces_file(sitecopy_env):
+    # A file replaced by a directory is deleted before the directory
+    # is created (#46).
+    def change(local):
+        (local / "bar").unlink()
+        write_tree(local, {"bar/": None, "bar/c.txt": "File c\n"})
+
+    assert planned_update(sitecopy_env, ORDER_TREE, change) == [
+        "Deleting bar", "Creating bar/", "Uploading bar/c.txt"]
+
+def test_update_order_swapped_names(sitecopy_env):
+    # Two files which swap names are moved by way of a temporary name,
+    # rather than one being moved over the other (#66).
+    def change(local):
+        (local / "bar").rename(local / "tmp")
+        (local / "zzz").rename(local / "bar")
+        (local / "tmp").rename(local / "zzz")
+
+    add_site_lines(sitecopy_env, "state checksum", "checkmoved renames")
+    ops = planned_update(sitecopy_env, ORDER_TREE, change)
+    assert len(ops) == 3, ops
+    first, last = (("bar", "zzz") if ops[0].startswith("Moving bar")
+                   else ("zzz", "bar"))
+    temp = TEMP % first
+    assert re.fullmatch("Moving %s->%s" % (first, temp), ops[0]), ops
+    assert ops[1] == "Moving %s->%s" % (last, first), ops
+    assert re.fullmatch("Moving %s->%s" % (temp, last), ops[2]), ops
+
+def test_update_order_file_moved_into_its_directory(sitecopy_env):
+    # The file bar becomes bar/bar: it is moved out of the way of the
+    # directory, to a temporary name, then into the directory.
+    def change(local):
+        (local / "bar").rename(local / "tmp")
+        (local / "bar").mkdir()
+        (local / "tmp").rename(local / "bar/bar")
+
+    add_site_lines(sitecopy_env, "checkmoved")
+    ops = planned_update(sitecopy_env, ORDER_TREE, change)
+    temp = TEMP % "bar"
+    assert len(ops) == 3, ops
+    assert re.fullmatch("Moving bar->" + temp, ops[0]), ops
+    assert ops[1] == "Creating bar/", ops
+    assert re.fullmatch("Moving %s->bar/bar" % temp, ops[2]), ops
+
+def test_update_order_file_replaces_its_directory(sitecopy_env):
+    # The file foo/sub/b.txt becomes foo: its temporary name is in the
+    # nearest directory which is not removed, here the site's root.
+    def change(local):
+        (local / "foo/sub/b.txt").rename(local / "tmp")
+        shutil.rmtree(local / "foo")
+        (local / "tmp").rename(local / "foo")
+
+    add_site_lines(sitecopy_env, "state checksum", "checkmoved renames")
+    ops = planned_update(sitecopy_env, ORDER_TREE, change)
+    temp = TEMP % re.escape("b.txt")
+    assert len(ops) == 5, ops
+    assert ops[0] == "Deleting foo/a.txt", ops
+    assert re.fullmatch("Moving foo/sub/b.txt->" + temp, ops[1]), ops
+    assert ops[2:4] == ["Deleting foo/sub/", "Deleting foo/"], ops
+    assert re.fullmatch("Moving %s->foo" % temp, ops[4]), ops
+
+def test_update_swap_interrupted(ftp_site):
+    # If an update stops after a file was moved to its temporary name,
+    # the stored state records the file under that name, so that the
+    # next update completes the move rather than losing track of the
+    # file (#66).
+    server = ftp_site["server"]
+    local = ftp_site["local"]
+    add_site_lines(ftp_site, "state checksum", "checkmoved renames")
+    write_tree(local, {"aaa.txt": "aaa\n", "zzz.txt": "zzz, longer\n"})
+    res = run_sitecopy(ftp_site, ["--catchup", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    (local / "aaa.txt").rename(local / "tmp")
+    (local / "zzz.txt").rename(local / "aaa.txt")
+    (local / "tmp").rename(local / "zzz.txt")
+
+    # Only the move to the temporary name succeeds; the move which
+    # needs the other, failed move is not attempted.
+    server.failing.update({"RNTO /AAA.TXT": "550 Rename failed.",
+                           "RNTO /ZZZ.TXT": "550 Rename failed."})
+    res = run_sitecopy(ftp_site, ["--update", "testsite"])
+    assert res.returncode == 1, res.stdout + res.stderr
+    renames = [cmd for cmd in server.commands if cmd.startswith("RNTO ")]
+    assert len(renames) == 2, server.commands
+    assert re.fullmatch("RNTO /" + TEMP % r"(aaa|zzz)\.txt", renames[0])
+    temp = renames[0][len("RNTO /"):]
+    assert temp in stored_items(ftp_site)
+
+    server.failing.clear()
+    server.commands.clear()
+    res = run_sitecopy(ftp_site, ["--update", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "RNFR /" + temp in server.commands, server.commands
+    assert {cmd for cmd in server.commands if cmd.startswith("RNTO ")} \
+        == {"RNTO /aaa.txt", "RNTO /zzz.txt"}, server.commands
+    assert not any(cmd.startswith(("STOR", "DELE"))
+                   for cmd in server.commands), server.commands
+    assert_no_update(ftp_site)
 
 # -- Update progress ------------------------------------------------------
 
@@ -967,14 +1125,16 @@ def test_safe_mode_delete_changed_remote(ftp_site):
     assert res.returncode == 0, res.stdout + res.stderr
 
     # Both files are missing locally, and index.html has changed on
-    # the server since the fetch.
+    # the server since the fetch.  The update would stop at index.html
+    # without --keep-going.
     saved = REMOTE_FILES["index.html"]["mtime"]
     REMOTE_FILES["index.html"]["mtime"] = "20261219120000"
     try:
         server = ftp_site["server"]
         for _ in range(2):
             server.commands.clear()
-            res = run_sitecopy(ftp_site, ["--update", "testsite"])
+            res = run_sitecopy(ftp_site, ["--keep-going", "--update",
+                                          "testsite"])
             assert res.returncode == 1, res.stdout + res.stderr
             assert ("Remote file has been modified - not deleting"
                     in res.stdout), res.stdout
