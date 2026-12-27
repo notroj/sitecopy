@@ -72,7 +72,7 @@ struct ftp_session_s {
     /* Userdata passed to fe_authenticate call */
     void *feauth_userdata;
     
-    const char *hostname; /* server hostname for fe_login */
+    const struct site_host *server; /* not owned by the session */
 
     /* DTP connection: */
     ne_socket *dtpsock;
@@ -606,10 +606,10 @@ void ftp_set_secure(ftp_session *sess, ne_ssl_verify_fn verify,
  * literal, which must be freed with ne_iaddr_free, or else NULL. */
 static ne_inet_addr *literal_address(ftp_session *sess)
 {
-    ne_inet_addr *ia = ne_iaddr_parse(sess->hostname, ne_iaddr_ipv4);
+    ne_inet_addr *ia = ne_iaddr_parse(sess->server->hostname, ne_iaddr_ipv4);
 
     if (ia == NULL)
-        ia = ne_iaddr_parse(sess->hostname, ne_iaddr_ipv6);
+        ia = ne_iaddr_parse(sess->server->hostname, ne_iaddr_ipv6);
     return ia;
 }
 
@@ -619,7 +619,7 @@ static ne_inet_addr *literal_address(ftp_session *sess)
 static int pi_handshake(ftp_session *sess)
 {
     ne_inet_addr *literal = literal_address(sess);
-    const char *hostname = literal ? NULL : sess->hostname;
+    const char *hostname = literal ? NULL : sess->server->hostname;
     ne_ssl_certificate *cert;
     int ret, failures = 0;
 
@@ -676,7 +676,7 @@ static int dtp_handshake(ftp_session *sess)
     int ret;
 
     ret = ne_sock_handshake(sess->dtpsock, sess->ssl_context,
-                            literal ? NULL : sess->hostname, 0);
+                            literal ? NULL : sess->server->hostname, 0);
     if (literal)
         ne_iaddr_free(literal);
     if (ret) {
@@ -773,7 +773,7 @@ int ftp_set_server(ftp_session *sess, struct site_host *server)
         sess->username = ne_strdup(server->username);
     if (server->password)
         sess->password = ne_strdup(server->password);
-    sess->hostname = server->hostname;
+    sess->server = server;
     sess->pi_port = server->port;
     fe_connection(fe_namelookup, server->hostname);
     sess->pi_addr = ne_addr_resolve(server->hostname, 0);
@@ -1328,7 +1328,7 @@ static int authenticate(ftp_session *sess)
 
         ne_strnzcpy(username, sess->username ? sess->username : "",
                     sizeof username);
-        if (fe_login(fe_login_server, NULL, sess->hostname,
+        if (fe_login(fe_login_server, NULL, sess->server,
                      username, password))
             return FTP_ERROR;
 

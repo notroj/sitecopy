@@ -11,6 +11,8 @@ locally.
 
 import os
 
+import pytest
+
 from common import run_sitecopy
 from ftpserver import HOST, REMOTE_FILES
 
@@ -48,6 +50,69 @@ def test_long_netrc_password(ftp_site, tmp_path):
     res = run_sitecopy(ftp_site, ["--fetch", "testsite"], env=env)
     assert res.returncode == 0, res.stdout + res.stderr
     assert "PASS " + password in ftp_site["server"].commands
+
+
+def set_password_command(site, command, extra=""):
+    """Replace the password in the rcfile with the given shell command,
+    plus any extra rcfile lines."""
+    rcfile = site["rcfile"]
+    rcfile.write_text(rcfile.read_text().replace(
+        "  password test\n", f'  password-command "{command}"\n{extra}'))
+
+
+@pytest.mark.parametrize("command", [
+    "echo secret word",
+    # Only the first line is used, however much follows it.
+    "echo secret word; seq 100000",
+], ids=["one-line", "many-lines"])
+def test_password_command(ftp_site, tmp_path, command):
+    # The password is that printed by the command, not that found in
+    # ~/.netrc, and nothing is prompted for.  (#8)
+    set_password_command(ftp_site, command)
+    netrc = tmp_path / ".netrc"
+    netrc.write_text(f"machine {HOST} login test password wrong\n")
+    os.chmod(netrc, 0o600)
+    env = dict(os.environ, HOME=str(tmp_path))
+    res = run_sitecopy(ftp_site, ["--fetch", "testsite"], env=env)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "PASS secret word" in ftp_site["server"].commands
+    assert "Authentication required" not in res.stdout
+    assert "secret" not in res.stdout + res.stderr
+
+
+def test_password_command_run_once(ftp_site, tmp_path):
+    # The password is kept for logging in again after the connection
+    # is dropped.
+    log = tmp_path / "runs"
+    set_password_command(ftp_site, f"echo run >> {log}; echo secret")
+    server = ftp_site["server"]
+    server.dropping = ["LIST"]
+    res = run_sitecopy(ftp_site, ["--fetch", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert server.commands.count("PASS secret") == 2, server.commands
+    assert log.read_text() == "run\n"
+
+
+def test_password_overrides_command(ftp_site, tmp_path):
+    log = tmp_path / "runs"
+    set_password_command(ftp_site, f"echo run >> {log}; echo secret",
+                         "  password test\n")
+    res = run_sitecopy(ftp_site, ["--fetch", "testsite"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "PASS test" in ftp_site["server"].commands
+    assert not log.exists()
+
+
+@pytest.mark.parametrize("command", ["echo secret; exit 1", "true"],
+                         ids=["failure", "no-output"])
+def test_password_command_fails(ftp_site, command):
+    # Without a password from the command, no login is attempted.
+    set_password_command(ftp_site, command)
+    res = run_sitecopy(ftp_site, ["--fetch", "testsite"])
+    assert res.returncode != 0, res.stdout + res.stderr
+    assert "Authentication aborted!" in res.stdout
+    assert not any(cmd.startswith(("USER", "PASS"))
+                   for cmd in ftp_site["server"].commands)
 
 
 def test_fetch_active_mode(ftp_site):

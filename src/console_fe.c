@@ -973,8 +973,32 @@ int fe_accept_cert(const ne_ssl_certificate *cert, int failures)
     return !yesno();
 }
 
-int fe_login(fe_login_context ctx, const char *realm, const char *hostname,
-             char *username, char *password)
+/* Run the given shell command, storing the first line it prints in
+ * password, a buffer of size FE_LBUFSIZ.  Returns password, or NULL if
+ * the command failed. */
+static char *run_password_command(const char *command, char *password)
+{
+    FILE *fp;
+
+    fflush(stdout);
+    fp = popen(command, "r");
+    if (fp == NULL)
+        return NULL;
+
+    if (fgets(password, FE_LBUFSIZ, fp) == NULL)
+        password[0] = '\0';
+    password[strcspn(password, "\r\n")] = '\0';
+
+    /* Discard any more output, so that the command isn't killed by
+     * SIGPIPE when writing it. */
+    while (fgetc(fp) != EOF)
+        ;
+
+    return pclose(fp) == 0 ? password : NULL;
+}
+
+int fe_login(fe_login_context ctx, const char *realm,
+             const struct site_host *host, char *username, char *password)
 {
     const char *server =
         ctx == fe_login_server ? N_("server") : N_("proxy server");
@@ -985,13 +1009,16 @@ int fe_login(fe_login_context ctx, const char *realm, const char *hostname,
 
     line_break();
 
-    if (realm) {
+    if (host->password_command && username[0] != '\0') {
+        /* Nothing to prompt for. */
+    }
+    else if (realm) {
         printf(_("Authentication required for %s on %s `%s':\n"),
-               realm, server, hostname);
+               realm, server, host->hostname);
     }
     else {
         printf(_("Authentication required on %s `%s':\n"), server,
-               hostname);
+               host->hostname);
     }
 
     if (username[0] == '\0') {
@@ -1000,20 +1027,24 @@ int fe_login(fe_login_context ctx, const char *realm, const char *hostname,
             return -1;
         }
     }
-    else {
+    else if (host->password_command == NULL) {
         printf(_("Username: %s\n"), username);
     }
 
     /* An empty password aborts: glibc's getpass() returns an empty
      * string, not NULL, at end of input and if the read is
      * interrupted by Ctrl-C, so this also catches those. */
-    tmp = getpass(_("Password: "));
+    if (host->password_command)
+        tmp = run_password_command(host->password_command, password);
+    else
+        tmp = getpass(_("Password: "));
     if (tmp == NULL || tmp[0] == '\0' || interrupted) {
         printf(_("Authentication aborted!\n"));
         return -1;
     }
 
-    ne_strnzcpy(password, tmp, FE_LBUFSIZ);
+    if (tmp != password)
+        ne_strnzcpy(password, tmp, FE_LBUFSIZ);
 
     if (in_transfer)
         upload_sofar = 0;

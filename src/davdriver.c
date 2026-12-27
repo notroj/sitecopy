@@ -136,16 +136,18 @@ static int auth_common(void *userdata, fe_login_context ctx,
     }
 
     /* Give up after a few wrong guesses rather than prompting
-     * forever. */
-    if (attempt >= MAX_AUTH_ATTEMPTS)
+     * forever, or at once if the password came from a command. */
+    if (attempt >= (host->password_command ? 1 : MAX_AUTH_ATTEMPTS))
         return -1;
 
     /* After a failed attempt, prompt for the username again too, in
      * case that was what was wrong. */
-    if (attempt > 0)
+    if (attempt == 0 && host->username)
+        ne_strnzcpy(username, host->username, FE_LBUFSIZ);
+    else
         username[0] = '\0';
 
-    return fe_login(ctx, realm, host->hostname, username, password);
+    return fe_login(ctx, realm, host, username, password);
 }
 
 static int 

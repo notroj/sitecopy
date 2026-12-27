@@ -309,6 +309,10 @@ A site definition is made up of a series of lines:
 .br
  [
 .BR password " password ]"
+.br
+ [
+.BR password-command " command ]"
+.br
  [
 .BR "proxy-server " proxy-name
 .br
@@ -466,6 +470,22 @@ keys are used. If it exists, the
 .B ~/.netrc
 will be searched for a password if one is not specified. See
 ftp(1) for the syntax of this file.
+
+To avoid storing the password in a file as plain text, use the
+.B password-command
+key to give a shell command which prints it, for example to use a
+password manager:
+
+.br
+.B "	password-command \(dqpass User/MySiteFTP\(dq"
+.br
+
+The command is run when the server asks for a password, and the first
+line it prints is used; the login fails if the command does.
+.B ~/.netrc
+is not searched if this key is used, and the command is not run if the
+.B password
+key is also given.
 
 Basic and digest authentication are supported for
 WebDAV. Note that basic authentication must not be used unless the

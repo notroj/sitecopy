@@ -347,6 +347,7 @@ struct site_host {
     int port;
     char *username;
     char *password;
+    char *password_command; /* shell command which prints the password */
 };
 
 /* This represents a site */
